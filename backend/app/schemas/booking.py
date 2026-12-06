@@ -1,0 +1,187 @@
+import re
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any, Literal, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+
+from app.schemas.auth import StrictSchema
+
+
+TripType = Literal["local", "outstation", "airport"]
+BookingStatus = Literal[
+    "pending",
+    "confirmed",
+    "assigned",
+    "in_progress",
+    "completed",
+    "cancelled",
+    "rejected",
+]
+
+
+class QuotePreviewRequest(StrictSchema):
+    trip_type: TripType
+    vehicle_id: UUID
+    destination_id: Optional[UUID] = None
+    travel_date: date
+    return_date: Optional[date] = None
+    pickup_time: time
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "QuotePreviewRequest":
+        if self.return_date and self.return_date < self.travel_date:
+            raise ValueError("Return date cannot be earlier than travel date")
+        return self
+
+
+class BookingCreateRequest(StrictSchema):
+    trip_type: TripType
+    pickup_location: str = Field(min_length=3, max_length=255)
+    destination: str = Field(min_length=2, max_length=255)
+    destination_id: Optional[UUID] = None
+    travel_date: date
+    return_date: Optional[date] = None
+    pickup_time: time
+    passengers: int = Field(ge=1, le=16)
+    vehicle_id: UUID
+    customer_name: str = Field(min_length=2, max_length=120)
+    customer_phone: str = Field(min_length=6, max_length=32)
+    customer_email: EmailStr
+    requirements: Optional[str] = Field(default=None, max_length=1000)
+
+    @field_validator("customer_phone")
+    @classmethod
+    def check_phone(cls, v: str) -> str:
+        if not re.match(r"^[+\d\s\-()]{6,32}$", v):
+            raise ValueError("Invalid phone number format")
+        return v
+
+    @model_validator(mode="after")
+    def validate_dates(self) -> "BookingCreateRequest":
+        if self.travel_date < date.today():
+            raise ValueError("Travel date cannot be in the past")
+        if self.return_date and self.return_date < self.travel_date:
+            raise ValueError("Return date cannot be earlier than travel date")
+        return self
+
+
+class BookingCancelRequest(StrictSchema):
+    reason: str = Field(min_length=3, max_length=300)
+
+
+class BookingLookupRequest(StrictSchema):
+    booking_reference: str = Field(min_length=6, max_length=32)
+    customer_email: EmailStr
+
+
+class ReviewCreateRequest(StrictSchema):
+    booking_id: Optional[UUID] = None
+    author_title: str = Field(default="Private Client", min_length=2, max_length=120)
+    rating: int = Field(ge=1, le=5)
+    title: str = Field(min_length=3, max_length=160)
+    comment: str = Field(min_length=10, max_length=1500)
+
+
+class VehicleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    slug: str
+    name: str
+    category: str
+    tagline: str
+    passenger_capacity: int
+    luggage_capacity: int
+    hourly_rate: Decimal
+    daily_rate: Decimal
+    airport_flat_rate: Decimal
+    per_km_rate: Decimal
+    is_available: bool
+    featured: bool
+    image_url: str
+    gallery_urls: list[str]
+    specs: dict[str, Any]
+    sort_order: int
+
+
+class DriverSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    full_name: str
+    languages: str
+    experience_years: int
+    status: str
+
+
+class DestinationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    slug: str
+    name: str
+    region: str
+    distance_km: int
+    estimated_duration: str
+    starting_price: Decimal
+    summary: str
+    image_url: str
+    is_active: bool
+    sort_order: int
+
+
+class StatusHistoryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    from_status: Optional[str]
+    to_status: str
+    note: Optional[str]
+    created_at: datetime
+
+
+class BookingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    booking_reference: str
+    customer_id: Optional[UUID]
+    vehicle_id: UUID
+    driver_id: Optional[UUID]
+    destination_id: Optional[UUID]
+    trip_type: str
+    pickup_location: str
+    destination_text: str
+    travel_date: date
+    return_date: Optional[date]
+    pickup_time: time
+    passengers: int
+    customer_name: str
+    customer_phone: str
+    customer_email: str
+    requirements: Optional[str]
+    quoted_price: Decimal
+    currency: str
+    status: str
+    rejection_reason: Optional[str]
+    cancellation_reason: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+    vehicle: Optional[VehicleOut] = None
+    driver: Optional[DriverSummaryOut] = None
+    status_history: list[StatusHistoryOut] = []
+
+
+class ReviewOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    author_name: str
+    author_title: str
+    rating: int
+    title: str
+    comment: str
+    is_published: bool
+    created_at: datetime
