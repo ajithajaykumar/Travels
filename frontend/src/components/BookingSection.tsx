@@ -1,795 +1,520 @@
-import { motion } from 'framer-motion';
-import {
-  Calendar,
-  Check,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  Copy,
-  Crosshair,
-  MapPin,
-  Share2,
-  ShieldCheck,
-  Snowflake,
-  Users,
-} from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Clock, Crosshair, Phone } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent, type Ref } from 'react';
 import { Link } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatMoney } from '../lib/format';
-import type { Booking, Destination, Vehicle } from '../types';
-import { StatusBadge } from './StatusBadge';
+import { rememberBooking, trackingPath } from '../lib/bookingHistory';
+import { formatMoney, getBookingPhone } from '../lib/format';
+import type { Destination, Vehicle } from '../types';
+import { BookingReferenceCard } from './BookingReferenceCard';
 
-const TRICHY_PICKUP_PRESETS = [
+const STEPS = ['Trip details', 'Car and fare', 'Request a cab'];
+const TRIP_TYPES = [
+  { value: 'one-way', label: 'One-way outstation' },
+  { value: 'round-trip', label: 'Round-trip outstation' },
+  { value: 'local', label: 'Local hourly' },
+] as const;
+const PICKUPS = [
   'Chathiram Bus Stand, Trichy',
   'Central Bus Stand, Trichy',
+  'Trichy Junction',
   'Srirangam, Trichy',
   'Thillai Nagar, Trichy',
   'Woraiyur, Trichy',
   'Cantonment, Trichy',
 ];
 
+const fieldClass = 'mt-1 min-h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15';
+const primaryClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-orange-700 px-5 py-2 text-sm font-semibold text-white transition hover:bg-orange-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-700 disabled:opacity-60';
+const backClass = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-3 text-sm font-semibold text-slate-700 hover:bg-slate-100';
+const requestClass = 'inline-flex min-h-11 items-center justify-center rounded-xl border border-blue-700 px-4 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 disabled:opacity-60';
+const pickupTimeRequired = 'Choose a pickup time (IST).';
+const indiaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' });
+const displayDate = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
+});
+
+type TripType = (typeof TRIP_TYPES)[number]['value'];
+type Step = 0 | 1 | 2;
+type Fare = { quoted_price: string; currency: string };
+
+export interface BookingPrefill {
+  vehicleId?: string;
+  destination?: Destination;
+}
+
 interface BookingSectionProps {
   vehicles: Vehicle[];
   destinations: Destination[];
   currency: string;
-  selectedVehicleId: string;
-  selectedDestinationText?: string;
-  selectedDestinationId?: string;
-  onSelectVehicleId: (id: string) => void;
+  bookingPhone?: string;
+  localMinimumHours?: number;
+  loading: boolean;
+  prefill: BookingPrefill | null;
+}
+
+function openDatePicker(event: MouseEvent<HTMLInputElement>) {
+  try {
+    event.currentTarget.showPicker?.();
+  } catch {
+    // The date input retains its built-in interaction if the browser blocks opening the picker.
+  }
 }
 
 export function BookingSection({
-  vehicles,
-  destinations,
-  currency,
-  selectedVehicleId,
-  selectedDestinationText,
-  selectedDestinationId,
-  onSelectVehicleId,
+  vehicles, destinations, currency, bookingPhone, localMinimumHours, loading, prefill,
 }: BookingSectionProps) {
-  const { user, refreshUser } = useAuth();
-  const todayStr = new Date().toISOString().split('T')[0];
-
-  const [tripType, setTripType] = useState<'local' | 'outstation'>('outstation');
-  const [acType, setAcType] = useState<'AC' | 'Non-AC'>('AC');
-  const [pickupLocation, setPickupLocation] = useState('');
+  const today = indiaDate.format(new Date());
+  const phone = getBookingPhone(bookingPhone);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const pickupTimeField = useRef<HTMLButtonElement>(null);
+  const focusStep = useRef(false);
+  const requestInFlight = useRef(false);
+  const requestAttempt = useRef<{ details: string; id: string } | null>(null);
+  const [step, setStep] = useState<Step>(0);
+  const [tripType, setTripType] = useState<TripType>('one-way');
+  const [pickup, setPickup] = useState('');
   const [destination, setDestination] = useState('');
-  const [destinationId, setDestinationId] = useState<string>('');
-  const [travelDate, setTravelDate] = useState(todayStr);
+  const [travelDate, setTravelDate] = useState(today);
+  const [pickupTime, setPickupTime] = useState('');
   const [returnDate, setReturnDate] = useState('');
-  const [pickupTime, setPickupTime] = useState('09:00');
-  const [passengers, setPassengers] = useState(3);
+  const [hours, setHours] = useState('');
+  const [passengers, setPassengers] = useState(2);
+  const [vehicleId, setVehicleId] = useState('');
+  const [cabin, setCabin] = useState('AC');
+  const [error, setError] = useState('');
+  const [locating, setLocating] = useState(false);
+  const [fareResult, setFareResult] = useState<{ request: string; fare: Fare | null } | null>(null);
+  const [sendingRequest, setSendingRequest] = useState(false);
+  const [requestError, setRequestError] = useState('');
+  const [bookingReference, setBookingReference] = useState('');
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
-  const [requirements, setRequirements] = useState('');
-  const [showExtras, setShowExtras] = useState(false);
-
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authTab, setAuthTab] = useState<'login' | 'register'>('login');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authName, setAuthName] = useState('');
-  const [authPhone, setAuthPhone] = useState('');
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [authInfo, setAuthInfo] = useState<string | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
-
-  const [locating, setLocating] = useState(false);
-  const [copiedRef, setCopiedRef] = useState(false);
-  const [quote, setQuote] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [confirmedBooking, setConfirmedBooking] = useState<Booking | null>(null);
 
   useEffect(() => {
-    if (!selectedVehicleId && vehicles.length > 0) {
-      onSelectVehicleId(vehicles[0].id);
+    if (!prefill || requestInFlight.current) return;
+    if (prefill.vehicleId) setVehicleId(prefill.vehicleId);
+    if (prefill.destination) {
+      setDestination(prefill.destination.name);
+      setTripType((current) => current === 'local' ? 'one-way' : current);
     }
-  }, [vehicles, selectedVehicleId, onSelectVehicleId]);
+    setError('');
+    setBookingReference('');
+    setRequestError('');
+    setStep(0);
+  }, [prefill]);
 
   useEffect(() => {
-    if (selectedDestinationText) {
-      setDestination(selectedDestinationText);
-      setTripType('outstation');
+    if (focusStep.current) {
+      focusStep.current = false;
+      heading.current?.focus();
     }
-    if (selectedDestinationId) {
-      setDestinationId(selectedDestinationId);
-    }
-  }, [selectedDestinationText, selectedDestinationId]);
+  }, [step, bookingReference]);
+
+  const eligibleVehicles = vehicles.filter((vehicle) => vehicle.is_available && vehicle.passenger_capacity >= passengers);
+  const car = eligibleVehicles.find((vehicle) => vehicle.id === vehicleId);
+  const knownRoute = destinations.find((route) => route.name.toLowerCase() === destination.trim().toLowerCase());
+  const local = tripType === 'local';
+  const roundTrip = tripType === 'round-trip';
+  const canEstimate = local ? Number(hours) === localMinimumHours : !roundTrip && Boolean(knownRoute);
+  const quoteRequest = step > 0 && car && canEstimate ? JSON.stringify({
+    trip_type: local ? 'local' : 'outstation',
+    vehicle_id: car.id,
+    destination_id: local ? null : knownRoute?.id,
+    travel_date: travelDate,
+    pickup_time: pickupTime,
+  }) : null;
 
   useEffect(() => {
-    if (user) {
-      setCustomerName((prev) => prev || user.full_name);
-      setCustomerPhone((prev) => prev || user.phone || '');
-      setCustomerEmail((prev) => prev || user.email);
-    }
-  }, [user]);
+    if (!quoteRequest) return;
+    const controller = new AbortController();
+    apiRequest<Fare>('/bookings/quote', { method: 'POST', body: quoteRequest, signal: controller.signal })
+      .then((fare) => {
+        if (!controller.signal.aborted) setFareResult({ request: quoteRequest, fare });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFareResult({ request: quoteRequest, fare: null });
+      });
+    return () => controller.abort();
+  }, [quoteRequest]);
 
-  useEffect(() => {
-    if (!selectedVehicleId || !travelDate || !pickupTime) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await apiRequest<{ quoted_price: string; currency: string }>('/bookings/quote', {
-          method: 'POST',
-          body: JSON.stringify({
-            trip_type: tripType,
-            vehicle_id: selectedVehicleId,
-            destination_id: destinationId || null,
-            travel_date: travelDate,
-            return_date: returnDate || null,
-            pickup_time: pickupTime,
-          }),
-        });
-        if (!cancelled) setQuote(res.quoted_price);
-      } catch {
-        if (!cancelled) setQuote(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
+  const currentFare = fareResult?.request === quoteRequest ? fareResult.fare : null;
+  const farePending = Boolean(quoteRequest && fareResult?.request !== quoteRequest);
+  const positiveFare = currentFare && Number(currentFare.quoted_price) > 0;
+  const fareLabel = positiveFare ? formatMoney(currentFare.quoted_price, currentFare.currency || currency) : 'Fare to be confirmed';
+
+  function goTo(next: Step) {
+    setError('');
+    setRequestError('');
+    focusStep.current = true;
+    setStep(next);
+  }
+
+  function continueFromTrip(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pickup.trim().length < 3 || (!local && destination.trim().length < 2)) {
+      setError(local ? 'Enter a pickup address or landmark.' : 'Enter a pickup and destination.');
+      return;
+    }
+    if (!pickupTime) {
+      setError(pickupTimeRequired);
+      pickupTimeField.current?.focus();
+      return;
+    }
+    if (Date.parse(`${travelDate}T${pickupTime}:00+05:30`) <= Date.now()) {
+      setError('Choose a pickup time in the future (India time).');
+      return;
+    }
+    goTo(1);
+  }
+
+  function continueFromCar(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (car) goTo(2);
+  }
+
+  async function submitRequest(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!car || requestInFlight.current) return;
+    setRequestError('');
+    const name = customerName.trim();
+    const mobile = customerPhone.trim();
+    const digits = mobile.replace(/\D/g, '');
+    if (name.length < 2 || digits.length < 8 || digits.length > 15) {
+      setRequestError('Enter your name and a valid mobile number.');
+      return;
+    }
+
+    const details = {
+      trip_type: local ? 'local' : 'outstation',
+      pickup_location: pickup.trim(),
+      destination: local ? 'Local hourly hire' : destination.trim(),
+      destination_id: local ? null : knownRoute?.id ?? null,
+      travel_date: travelDate,
+      pickup_time: pickupTime,
+      return_date: roundTrip ? returnDate : null,
+      local_hours: local ? Number(hours) : null,
+      passengers,
+      vehicle_id: car.id,
+      customer_name: name,
+      customer_phone: mobile,
+      customer_email: customerEmail.trim().toLowerCase(),
+      requirements: local ? `Cabin: ${cabin} | Hours needed: ${hours}` : `Cabin: ${cabin}`,
     };
-  }, [tripType, selectedVehicleId, destinationId, travelDate, returnDate, pickupTime]);
+    const serialized = JSON.stringify(details);
+    requestInFlight.current = true;
+    setSendingRequest(true);
+    try {
+      if (requestAttempt.current?.details !== serialized) {
+        requestAttempt.current = { details: serialized, id: crypto.randomUUID() };
+      }
+      const receipt = await apiRequest<{ booking_reference: string }>('/bookings/request', {
+        method: 'POST',
+        body: JSON.stringify({ ...details, request_id: requestAttempt.current.id }),
+      });
+      rememberBooking({ reference: receipt.booking_reference, travelDate });
+      focusStep.current = true;
+      setBookingReference(receipt.booking_reference);
+      requestAttempt.current = null;
+    } catch (err) {
+      setRequestError(err instanceof ApiError ? err.errors?.[0]?.message || err.detail : 'The request could not be sent. Please try again.');
+    } finally {
+      requestInFlight.current = false;
+      setSendingRequest(false);
+    }
+  }
 
-  const activeVehicle = vehicles.find((v) => v.id === selectedVehicleId);
-
-  const handleUseCurrentLocation = () => {
-    if (!('geolocation' in navigator)) {
-      setError('Geolocation is not supported in this browser.');
+  function useCurrentLocation() {
+    if (!navigator.geolocation) {
+      setError('Enter your pickup address or landmark.');
       return;
     }
     setLocating(true);
-    setError(null);
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const label = data.display_name?.split(',').slice(0, 3).join(', ');
-            setPickupLocation(label || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          } else {
-            setPickupLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          }
-        } catch {
-          setPickupLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-        } finally {
-          setLocating(false);
+    setError('');
+    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+      const { latitude, longitude } = coords;
+      const coordinates = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+      let address = coordinates;
+      try {
+        const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`);
+        if (response.ok) {
+          const data = await response.json();
+          address = data.display_name?.split(',').slice(0, 3).join(', ') || coordinates;
         }
-      },
-      () => {
-        setError('Unable to access GPS location. Please type your pickup address.');
-        setLocating(false);
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
-    );
-  };
-
-  const submitBookingRequest = async (overrideUser?: { full_name: string; phone: string | null; email: string }) => {
-    setSubmitting(true);
-    setError(null);
-    try {
-      const combinedRequirements = [`Cabin: ${acType}`, requirements.trim()]
-        .filter(Boolean)
-        .join(' | ');
-
-      const finalName = customerName || overrideUser?.full_name || user?.full_name || '';
-      const finalPhone = customerPhone || overrideUser?.phone || user?.phone || '';
-      const finalEmail = customerEmail || overrideUser?.email || user?.email || '';
-
-      const booking = await apiRequest<Booking>('/bookings', {
-        method: 'POST',
-        body: JSON.stringify({
-          trip_type: tripType,
-          pickup_location: pickupLocation,
-          destination,
-          destination_id: destinationId || null,
-          travel_date: travelDate,
-          return_date: returnDate || null,
-          pickup_time: pickupTime,
-          passengers,
-          vehicle_id: selectedVehicleId,
-          customer_name: finalName,
-          customer_phone: finalPhone,
-          customer_email: finalEmail,
-          requirements: combinedRequirements || null,
-        }),
-      });
-      setConfirmedBooking(booking);
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 401) {
-          setAuthEmail(customerEmail);
-          setAuthName(customerName);
-          setAuthPhone(customerPhone);
-          setAuthTab('login');
-          setAuthModalOpen(true);
-        } else {
-          setError(err.errors?.[0]?.message || err.detail);
-        }
-      } else {
-        setError('Unable to complete booking. Please verify all details.');
+      } catch {
+        // Coordinates still describe the pickup when the address lookup is unavailable.
       }
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-
-    if (activeVehicle && passengers > activeVehicle.passenger_capacity) {
-      setError(`${activeVehicle.name} accommodates up to ${activeVehicle.passenger_capacity} passengers.`);
-      return;
-    }
-
-    if (!user) {
-      setAuthEmail(customerEmail);
-      setAuthName(customerName);
-      setAuthPhone(customerPhone);
-      setAuthError(null);
-      setAuthInfo(null);
-      setAuthTab('login');
-      setAuthModalOpen(true);
-      return;
-    }
-
-    await submitBookingRequest();
-  };
-
-  const handleInlineAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError(null);
-    setAuthInfo(null);
-    setAuthLoading(true);
-    try {
-      if (authTab === 'login') {
-        const res = await apiRequest<{ user: { full_name: string; phone: string | null; email: string } | null }>('/auth/login', {
-          method: 'POST',
-          body: JSON.stringify({ email: authEmail, password: authPassword }),
-        });
-        const me = await refreshUser();
-        const activeUser = me || res.user || undefined;
-        setAuthModalOpen(false);
-        await submitBookingRequest(activeUser);
-      } else {
-        await apiRequest('/auth/register', {
-          method: 'POST',
-          body: JSON.stringify({
-            email: authEmail,
-            full_name: authName,
-            phone: authPhone,
-            password: authPassword,
-          }),
-        });
-        setAuthInfo('Account created! Please verify your email link, then log in below to confirm your booking.');
-        setAuthTab('login');
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        if (err.status === 409) {
-          setAuthTab('login');
-          setAuthError('An account with this email already exists. Please log in to continue.');
-        } else {
-          setAuthError(err.errors?.[0]?.message || err.detail);
-        }
-      } else {
-        setAuthError('Authentication failed. Please try again.');
-      }
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleCopyRef = async () => {
-    if (!confirmedBooking || !navigator.clipboard) return;
-    await navigator.clipboard.writeText(confirmedBooking.booking_reference);
-    setCopiedRef(true);
-    setTimeout(() => setCopiedRef(false), 2000);
-  };
-
-  const handleShareBooking = async () => {
-    if (!confirmedBooking || !navigator.share) return;
-    try {
-      await navigator.share({
-        title: `KGR Travels Booking ${confirmedBooking.booking_reference}`,
-        text: `${confirmedBooking.vehicle?.name || 'Cab'}: ${confirmedBooking.pickup_location} → ${confirmedBooking.destination_text} on ${confirmedBooking.travel_date}`,
-      });
-    } catch {
-      // User cancelled share sheet
-    }
-  };
+      setPickup((current) => current === pickup ? address : current);
+      setLocating(false);
+    }, () => {
+      setError('Location is unavailable. Enter your pickup address or landmark.');
+      setLocating(false);
+    }, { timeout: 8000 });
+  }
 
   return (
-    <section id="reserve" className="relative py-8 sm:py-12 safe-px">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Quick Cab Booking
-            </h2>
-          </div>
-          {quote && (
-            <div className="inline-flex items-center gap-2.5 self-start sm:self-auto rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2">
-              <span className="text-xs font-medium text-blue-800">Est. Fare</span>
-              <span className="text-lg font-bold text-blue-900">{formatMoney(quote, currency)}</span>
+    <section id="reserve" aria-labelledby="cab-booking-title" className="scroll-mt-20 py-8 sm:py-12 safe-px">
+      <div className="mx-auto max-w-3xl">
+        <h2 id="cab-booking-title" className="mb-5 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">Book a cab</h2>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-card sm:p-6">
+          <ol aria-label="Booking steps" className="mb-5 grid grid-cols-3 gap-2 border-b border-slate-200 pb-4 sm:gap-4">
+            {STEPS.map((label, index) => (
+              <li key={label} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-2 text-xs font-semibold sm:text-sm ${step === index ? 'text-blue-800' : 'text-slate-600'}`}>
+                <span aria-hidden="true" className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${step === index ? 'bg-blue-700 text-white' : 'bg-slate-100'}`}>{index + 1}</span>
+                {label}
+              </li>
+            ))}
+          </ol>
+          <h3 ref={heading} tabIndex={-1} className="mb-4 scroll-mt-24 text-lg font-bold text-slate-900 focus:outline-none">{bookingReference ? 'Request received' : STEPS[step]}</h3>
+
+          {step === 0 && (
+            <form className="space-y-4" onSubmit={continueFromTrip}>
+              <fieldset>
+                <legend className="mb-2 text-sm font-semibold text-slate-700">Trip type</legend>
+                <div className="flex flex-wrap gap-2">
+                  {TRIP_TYPES.map(({ value, label }) => (
+                    <label key={value} className="cursor-pointer">
+                      <input type="radio" name="cab-trip-type" value={value} checked={tripType === value} onChange={() => setTripType(value)} className="peer sr-only" />
+                      <span className="inline-flex min-h-11 items-center rounded-lg border border-slate-300 px-3 text-sm text-slate-700 peer-checked:border-blue-700 peer-checked:bg-blue-50 peer-checked:text-blue-900 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2">{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="cab-pickup" className="text-sm font-semibold text-slate-700">Pickup</label>
+                  <div className="relative">
+                    <input id="cab-pickup" list="cab-pickup-presets" value={pickup} onChange={(event) => setPickup(event.target.value)} required maxLength={255} placeholder="Address or landmark" className={`${fieldClass} pr-12`} />
+                    <button type="button" aria-label="Use current location" title="Use current location" disabled={locating} onClick={useCurrentLocation} className="absolute inset-y-1 right-0 flex w-11 items-center justify-center rounded-r-xl text-blue-700 hover:bg-blue-50 disabled:opacity-50">
+                      <Crosshair className={`h-4 w-4 ${locating ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    </button>
+                  </div>
+                  <datalist id="cab-pickup-presets">{PICKUPS.map((place) => <option key={place} value={place} />)}</datalist>
+                </div>
+
+                {local ? (
+                  <label className="text-sm font-semibold text-slate-700">
+                    Hours needed
+                    <input type="number" min={1} max={24} value={hours} onChange={(event) => setHours(event.target.value)} placeholder={localMinimumHours ? `e.g. ${localMinimumHours}` : 'e.g. 4'} required className={fieldClass} />
+                  </label>
+                ) : (
+                  <label className="text-sm font-semibold text-slate-700">
+                    Destination
+                    <input list="cab-destination-presets" value={destination} onChange={(event) => setDestination(event.target.value)} required maxLength={255} placeholder="City or popular route" className={fieldClass} />
+                    <datalist id="cab-destination-presets">{destinations.map((route) => <option key={route.id} value={route.name} />)}</datalist>
+                  </label>
+                )}
+
+                <label className="min-w-0 text-sm font-semibold text-slate-700">
+                  Pickup date
+                  <input type="date" min={today} value={travelDate} onClick={openDatePicker} onChange={(event) => setTravelDate(event.target.value)} required className={`${fieldClass} cursor-pointer`} />
+                </label>
+                <PickupTimeField
+                  value={pickupTime}
+                  onChange={(value) => {
+                    setPickupTime(value);
+                    if (error === pickupTimeRequired) setError('');
+                  }}
+                  triggerRef={pickupTimeField}
+                  invalid={error === pickupTimeRequired}
+                />
+                {roundTrip && (
+                  <label className="min-w-0 text-sm font-semibold text-slate-700">
+                    Return date
+                    <input type="date" min={travelDate || today} value={returnDate} onChange={(event) => setReturnDate(event.target.value)} required className={fieldClass} />
+                  </label>
+                )}
+                <label className="text-sm font-semibold text-slate-700">
+                  Passengers
+                  <input type="number" min={1} max={16} value={passengers || ''} onChange={(event) => setPassengers(Number(event.target.value))} required className={fieldClass} />
+                </label>
+              </div>
+
+              {error && <p role="alert" className="text-sm font-medium text-rose-700">{error}</p>}
+              <div className="flex justify-end">
+                <button type="submit" className={primaryClass}>Choose a car <ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
+              </div>
+            </form>
+          )}
+
+          {step === 1 && (
+            <form className="space-y-4" onSubmit={continueFromCar}>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {eligibleVehicles.length > 0 ? (
+                  <label className="text-sm font-semibold text-slate-700">
+                    Car
+                    <select value={car?.id || ''} onChange={(event) => setVehicleId(event.target.value)} required className={fieldClass}>
+                      <option value="" disabled>Choose a car</option>
+                      {eligibleVehicles.map((vehicle) => (
+                        <option key={vehicle.id} value={vehicle.id}>{vehicle.name} · {vehicle.passenger_capacity} seats</option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <p className="self-center text-sm text-slate-600">{loading ? 'Loading cars…' : `No cars are listed for ${passengers} ${passengers === 1 ? 'passenger' : 'passengers'}. Change your trip details to try again.`}</p>
+                )}
+                <label className="text-sm font-semibold text-slate-700">
+                  AC preference
+                  <select value={cabin} onChange={(event) => setCabin(event.target.value)} className={fieldClass}>
+                    <option>AC</option>
+                    <option>Non-AC</option>
+                  </select>
+                </label>
+              </div>
+
+              {car && (
+                <div aria-live="polite" className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
+                  <p className="text-sm font-semibold text-blue-900">{farePending ? 'Checking estimate…' : positiveFare ? `Estimated fare ${fareLabel}` : fareLabel}</p>
+                  <p className="mt-1 text-sm text-blue-900">KGR Travels will confirm the final fare and availability.</p>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button type="button" onClick={() => goTo(0)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
+                <button type="submit" disabled={!car} className={primaryClass}>Review trip <ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
+              </div>
+            </form>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-4">
+              <p className="text-sm text-slate-700">{bookingReference
+                ? 'KGR Travels will call you to confirm availability and the final fare.'
+                : 'Review your trip and enter your contact details. KGR Travels will confirm availability and the final fare.'}</p>
+              <dl className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
+                <div className="min-w-0">
+                  <dt className="font-semibold text-slate-600">{TRIP_TYPES.find(({ value }) => value === tripType)?.label}</dt>
+                  <dd className="break-words text-slate-900">{pickup.trim()}{local ? ` · ${hours} ${hours === '1' ? 'hour' : 'hours'}` : ` to ${destination.trim()}`}</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-600">Pickup time</dt>
+                  <dd className="text-slate-900">{displayDate.format(new Date(`${travelDate}T00:00:00+05:30`))} at {pickupTime} IST</dd>
+                  {roundTrip && <dd className="text-slate-900">Return {displayDate.format(new Date(`${returnDate}T00:00:00+05:30`))}</dd>}
+                </div>
+                <div>
+                  <dt className="font-semibold text-slate-600">Car preference</dt>
+                  <dd className="text-slate-900">{car?.name || 'Car unavailable'} · {cabin} · {passengers} {passengers === 1 ? 'passenger' : 'passengers'}</dd>
+                </div>
+                <div aria-live="polite">
+                  <dt className="font-semibold text-slate-600">Estimated fare</dt>
+                  <dd className="text-slate-900">{farePending ? 'Checking estimate…' : fareLabel}</dd>
+                </div>
+              </dl>
+              {bookingReference ? (
+                <div className="space-y-3">
+                  <BookingReferenceCard reference={bookingReference} />
+                  <div className="flex flex-wrap gap-2">
+                    <Link to={trackingPath(bookingReference)} className={requestClass}>Track your request</Link>
+                    <Link to="/booking-history" className={requestClass}>Booking history</Link>
+                    <button type="button" onClick={() => { setBookingReference(''); goTo(0); }} className={backClass}>Plan another ride</button>
+                  </div>
+                  <p className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                    <Phone className="h-4 w-4" aria-hidden="true" />
+                    <a href={phone.href} className="font-semibold text-blue-800 hover:underline" aria-label={`Call for booking enquiries at ${phone.display}`}>Call for booking enquiries · {phone.display}</a>
+                  </p>
+                </div>
+              ) : (
+                <form onSubmit={submitRequest} className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <label className="text-sm font-semibold text-slate-700">
+                      Name
+                      <input autoComplete="name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} minLength={2} maxLength={120} required className={fieldClass} />
+                    </label>
+                    <label className="text-sm font-semibold text-slate-700">
+                      Mobile number
+                      <input type="tel" autoComplete="tel" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={32} required className={fieldClass} />
+                    </label>
+                    <label className="text-sm font-semibold text-slate-700">
+                      Email for tracking
+                      <input type="email" autoComplete="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} maxLength={254} required className={fieldClass} />
+                    </label>
+                  </div>
+                  {!car && <p role="alert" className="text-sm font-medium text-rose-700">Go back to choose an available car.</p>}
+                  {requestError && <p role="alert" className="text-sm font-medium text-rose-700">{requestError}</p>}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button type="button" disabled={sendingRequest} onClick={() => goTo(1)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
+                    <button type="submit" disabled={!car || sendingRequest} className={primaryClass}>{sendingRequest ? 'Sending request…' : 'Send cab request'}</button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
         </div>
-
-        {confirmedBooking ? (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.98 }}
-            animate={{ opacity: 1, scale: 1 }}
-            className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-card space-y-5"
-          >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
-              <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
-                  <CheckCircle2 className="h-5 w-5" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">Booking Submitted</p>
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-xl font-bold text-slate-900">{confirmedBooking.booking_reference}</h3>
-                    <button
-                      type="button"
-                      onClick={handleCopyRef}
-                      aria-label="Copy booking reference"
-                      className="rounded-md border border-slate-200 p-1 text-slate-500 hover:text-blue-700"
-                    >
-                      {copiedRef ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <StatusBadge status={confirmedBooking.status} />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-3 text-sm">
-              <div>
-                <span className="block text-xs text-slate-500">Cab</span>
-                <span className="font-semibold text-slate-900">{confirmedBooking.vehicle?.name}</span>
-              </div>
-              <div>
-                <span className="block text-xs text-slate-500">Route</span>
-                <span className="font-semibold text-slate-900">
-                  {confirmedBooking.pickup_location} → {confirmedBooking.destination_text}
-                </span>
-              </div>
-              <div>
-                <span className="block text-xs text-slate-500">Estimated Fare</span>
-                <span className="text-base font-bold text-blue-700">
-                  {formatMoney(confirmedBooking.quoted_price, confirmedBooking.currency)}
-                </span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-2.5">
-              <Link
-                to={`/track?ref=${encodeURIComponent(confirmedBooking.booking_reference)}&email=${encodeURIComponent(confirmedBooking.customer_email)}`}
-                className="rounded-xl bg-blue-700 px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-blue-800"
-              >
-                Track Booking
-              </Link>
-              {'share' in navigator && (
-                <button
-                  type="button"
-                  onClick={handleShareBooking}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  <Share2 className="h-3.5 w-3.5" /> Share
-                </button>
-              )}
-              {user && (
-                <Link
-                  to="/dashboard"
-                  className="rounded-xl border border-slate-300 px-4 py-2 text-xs sm:text-sm font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  My Bookings
-                </Link>
-              )}
-              <button
-                type="button"
-                onClick={() => setConfirmedBooking(null)}
-                className="rounded-xl border border-slate-200 px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-50"
-              >
-                Book Another
-              </button>
-            </div>
-          </motion.div>
-        ) : (
-          <form
-            onSubmit={handleSubmit}
-            className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-6 shadow-card space-y-4"
-          >
-            {/* Compact Trip Type & AC / Non-AC Segmented Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div role="radiogroup" aria-label="Trip type" className="inline-flex rounded-xl bg-slate-100 p-1">
-                {(
-                  [
-                    { id: 'outstation', label: 'Outstation', icon: MapPin },
-                    { id: 'local', label: 'Local Hourly', icon: Clock },
-                  ] as const
-                ).map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="radio"
-                    aria-checked={tripType === id}
-                    onClick={() => setTripType(id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold transition ${
-                      tripType === id
-                        ? 'bg-blue-700 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              <div role="radiogroup" aria-label="Cabin type" className="inline-flex rounded-xl bg-slate-100 p-1">
-                {(['AC', 'Non-AC'] as const).map((option) => (
-                  <button
-                    key={option}
-                    type="button"
-                    role="radio"
-                    aria-checked={acType === option}
-                    onClick={() => setAcType(option)}
-                    className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                      acType === option
-                        ? 'bg-orange-600 text-white shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Snowflake className="h-3.5 w-3.5" />
-                    {option}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {error && (
-              <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs sm:text-sm text-rose-700">
-                {error}
-              </div>
-            )}
-
-            {/* Compact 2-Row Grid */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Pickup *</label>
-                <div className="relative">
-                  <input
-                    required
-                    value={pickupLocation}
-                    onChange={(e) => setPickupLocation(e.target.value)}
-                    list="trichy-pickups"
-                    autoComplete="street-address"
-                    enterKeyHint="next"
-                    placeholder="Pickup landmark"
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white pl-3 pr-9 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleUseCurrentLocation}
-                    disabled={locating}
-                    title="Use current GPS location"
-                    aria-label="Use current GPS location"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-blue-700 hover:bg-blue-50 disabled:opacity-50"
-                  >
-                    <Crosshair className={`h-4 w-4 ${locating ? 'animate-spin' : ''}`} />
-                  </button>
-                </div>
-                <datalist id="trichy-pickups">
-                  {TRICHY_PICKUP_PRESETS.map((p) => (
-                    <option key={p} value={p} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Destination *</label>
-                <input
-                  required
-                  value={destination}
-                  onChange={(e) => {
-                    setDestination(e.target.value);
-                    const matched = destinations.find(
-                      (d) => d.name.toLowerCase() === e.target.value.toLowerCase()
-                    );
-                    setDestinationId(matched ? matched.id : '');
-                  }}
-                  list="india-destinations"
-                  enterKeyHint="next"
-                  placeholder={tripType === 'local' ? 'City area' : 'Drop city'}
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-                />
-                <datalist id="india-destinations">
-                  {destinations.map((d) => (
-                    <option key={d.id} value={d.name} />
-                  ))}
-                </datalist>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Car *</label>
-                <select
-                  required
-                  value={selectedVehicleId}
-                  onChange={(e) => onSelectVehicleId(e.target.value)}
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/15"
-                >
-                  {vehicles.map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.name} ({v.passenger_capacity}S) · {formatMoney(v.per_km_rate, currency)}/km
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-5 gap-2">
-                <div className="col-span-3">
-                  <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-700">
-                    <Calendar className="h-3 w-3 text-blue-700" /> Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    min={todayStr}
-                    value={travelDate}
-                    onChange={(e) => setTravelDate(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2.5 text-xs sm:text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div className="col-span-2">
-                  <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-700">
-                    <Clock className="h-3 w-3 text-blue-700" /> Time *
-                  </label>
-                  <input
-                    type="time"
-                    required
-                    value={pickupTime}
-                    onChange={(e) => setPickupTime(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-2 text-xs sm:text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Name *</label>
-                <input
-                  required
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  autoComplete="name"
-                  enterKeyHint="next"
-                  placeholder="Full name"
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Mobile *</label>
-                <input
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  pattern="[+\d\s\-()]{10,20}"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  enterKeyHint="next"
-                  placeholder="10-digit mobile"
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">Email *</label>
-                <input
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  required
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  enterKeyHint="send"
-                  placeholder="you@example.com"
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 flex items-center gap-1 text-xs font-semibold text-slate-700">
-                  <Users className="h-3 w-3 text-blue-700" /> Seats *
-                </label>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={activeVehicle?.passenger_capacity || 6}
-                  required
-                  value={passengers}
-                  onChange={(e) => setPassengers(Number(e.target.value))}
-                  className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            {showExtras && (
-              <div className="grid gap-3 sm:grid-cols-3 pt-1">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Return Date</label>
-                  <input
-                    type="date"
-                    min={travelDate || todayStr}
-                    value={returnDate}
-                    onChange={(e) => setReturnDate(e.target.value)}
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Trip Notes</label>
-                  <input
-                    type="text"
-                    maxLength={1000}
-                    value={requirements}
-                    onChange={(e) => setRequirements(e.target.value)}
-                    placeholder="Optional luggage carrier or pickup landmark..."
-                    className="h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowExtras((s) => !s)}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
-                >
-                  <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showExtras ? 'rotate-180' : ''}`} />
-                  {showExtras ? 'Hide optional fields' : 'Return date / notes'}
-                </button>
-                <span className="hidden sm:inline-flex items-center gap-1 text-xs text-slate-500">
-                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                  AC &amp; Non-AC · Server ₹ quote
-                </span>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || !selectedVehicleId}
-                className="h-10 w-full sm:w-auto rounded-xl bg-orange-600 px-6 text-sm font-semibold text-white shadow-sm transition hover:bg-orange-700 disabled:opacity-50"
-              >
-                {submitting ? 'Booking...' : user ? 'Confirm Cab Booking' : 'Sign In & Book Cab'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {authModalOpen && !user && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm">
-            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-elevated space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-lg font-bold text-slate-900">
-                    {authTab === 'login' ? 'Log In to Book Your Cab' : 'Create Account to Book'}
-                  </h3>
-                  <p className="text-xs text-slate-500">
-                    {authTab === 'login'
-                      ? 'Already have an account? Log in to confirm your trip.'
-                      : 'New to KGR Travels? Sign up first — existing users can log in.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAuthModalOpen(false)}
-                  className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100"
-                >
-                  Close
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 rounded-xl bg-slate-100 p-1 text-xs font-semibold">
-                <button
-                  type="button"
-                  onClick={() => { setAuthTab('login'); setAuthError(null); }}
-                  className={`rounded-lg py-2 transition ${authTab === 'login' ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600'}`}
-                >
-                  Existing User · Log In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setAuthTab('register'); setAuthError(null); }}
-                  className={`rounded-lg py-2 transition ${authTab === 'register' ? 'bg-blue-700 text-white shadow-sm' : 'text-slate-600'}`}
-                >
-                  New User · Sign Up
-                </button>
-              </div>
-
-              {authError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-                  {authError}
-                </div>
-              )}
-              {authInfo && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                  {authInfo}
-                </div>
-              )}
-
-              <form onSubmit={handleInlineAuth} className="space-y-3">
-                {authTab === 'register' && (
-                  <>
-                    <input
-                      required
-                      value={authName}
-                      onChange={(e) => setAuthName(e.target.value)}
-                      autoComplete="name"
-                      placeholder="Full Name"
-                      className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                    <input
-                      type="tel"
-                      inputMode="tel"
-                      autoComplete="tel"
-                      required
-                      value={authPhone}
-                      onChange={(e) => setAuthPhone(e.target.value)}
-                      placeholder="Mobile Number"
-                      className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </>
-                )}
-
-                <input
-                  type="email"
-                  inputMode="email"
-                  autoComplete="email"
-                  required
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                  placeholder="Email Address"
-                  className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-                <input
-                  type="password"
-                  autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
-                  required
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder={authTab === 'login' ? 'Password' : 'Password (10+ chars, Aa1!)'}
-                  className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-
-                <button
-                  type="submit"
-                  disabled={authLoading}
-                  className="h-10 w-full rounded-xl bg-orange-600 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50"
-                >
-                  {authLoading
-                    ? 'Please wait...'
-                    : authTab === 'login'
-                      ? 'Log In & Confirm Booking'
-                      : 'Create Account'}
-                </button>
-              </form>
-            </div>
-          </div>
-        )}
       </div>
     </section>
+  );
+}
+
+interface PickupTimeFieldProps {
+  value: string;
+  onChange: (value: string) => void;
+  triggerRef: Ref<HTMLButtonElement>;
+  invalid: boolean;
+}
+
+const timeOptions = Array.from({ length: 60 }, (_, number) => String(number).padStart(2, '0'));
+
+function PickupTimeField({ value, onChange, triggerRef, invalid }: PickupTimeFieldProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [hour, setHour] = useState('');
+  const [minute, setMinute] = useState('00');
+
+  function openPicker(event: MouseEvent<HTMLButtonElement>) {
+    const [selectedHour, selectedMinute = '00'] = value.split(':');
+    setHour(selectedHour);
+    setMinute(selectedMinute);
+    event.currentTarget.focus();
+    dialog.current?.showModal();
+  }
+
+  return (
+    <div className="min-w-0 text-sm font-semibold text-slate-700">
+      <span id="cab-pickup-time-label">Pickup time (IST)</span>
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-labelledby="cab-pickup-time-label cab-pickup-time-value"
+        aria-haspopup="dialog"
+        aria-controls="cab-time-picker"
+        aria-invalid={invalid || undefined}
+        onClick={openPicker}
+        className={`${fieldClass} flex items-center justify-between gap-3 text-left`}
+      >
+        <span id="cab-pickup-time-value" className={value ? undefined : 'text-slate-500'}>{value || 'Select time'}</span>
+        <Clock className="h-4 w-4 shrink-0" aria-hidden="true" />
+      </button>
+      <dialog
+        ref={dialog}
+        id="cab-time-picker"
+        aria-labelledby="cab-time-picker-title"
+        className="m-auto w-[calc(100%-2rem)] max-w-xs rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-card backdrop:bg-slate-900/40"
+      >
+        <h4 id="cab-time-picker-title" className="mb-4 text-lg font-bold">Choose pickup time (IST)</h4>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="text-slate-700">
+            Hour (24-hour)
+            <select value={hour} onChange={(event) => setHour(event.target.value)} className={fieldClass}>
+              <option value="" disabled>Select hour</option>
+              {timeOptions.slice(0, 24).map((option) => <option key={option}>{option}</option>)}
+            </select>
+          </label>
+          <label className="text-slate-700">
+            Minute
+            <select value={minute} onChange={(event) => setMinute(event.target.value)} className={fieldClass}>
+              {timeOptions.map((option) => <option key={option}>{option}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className="mt-4 flex justify-end gap-2">
+          <button type="button" className={backClass} onClick={() => dialog.current?.close()}>Cancel</button>
+          <button type="button" className={primaryClass} disabled={!hour} onClick={() => {
+            onChange(`${hour}:${minute}`);
+            dialog.current?.close();
+          }}>Set time</button>
+        </div>
+      </dialog>
+    </div>
   );
 }

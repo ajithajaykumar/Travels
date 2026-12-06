@@ -1,10 +1,10 @@
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, UUID4, field_validator, model_validator
 
 from app.schemas.auth import StrictSchema
 
@@ -67,12 +67,36 @@ class BookingCreateRequest(StrictSchema):
         return self
 
 
+class CabRequestCreate(BookingCreateRequest):
+    request_id: UUID4
+    local_hours: int | None = Field(default=None, ge=1, le=24)
+
+    @model_validator(mode="after")
+    def validate_cab_request(self) -> "CabRequestCreate":
+        india_time = timezone(timedelta(hours=5, minutes=30))
+        if datetime.combine(self.travel_date, self.pickup_time, tzinfo=india_time) <= datetime.now(india_time):
+            raise ValueError("Choose a pickup time in the future (India time).")
+        if self.trip_type == "local" and self.local_hours is None:
+            raise ValueError("Enter how many hours you need the cab.")
+        if not 8 <= sum(char.isdecimal() for char in self.customer_phone) <= 15:
+            raise ValueError("Enter a valid mobile number.")
+        return self
+
+
+class CabRequestReceipt(BaseModel):
+    booking_reference: str
+
+
 class BookingCancelRequest(StrictSchema):
     reason: str = Field(min_length=3, max_length=300)
 
 
 class BookingLookupRequest(StrictSchema):
     booking_reference: str = Field(min_length=6, max_length=32)
+    customer_email: EmailStr
+
+
+class BookingReferenceRecoveryRequest(StrictSchema):
     customer_email: EmailStr
 
 
@@ -162,7 +186,7 @@ class BookingOut(BaseModel):
     customer_phone: str
     customer_email: str
     requirements: Optional[str]
-    quoted_price: Decimal
+    quoted_price: Decimal | None
     currency: str
     status: str
     rejection_reason: Optional[str]

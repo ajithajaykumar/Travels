@@ -1,4 +1,5 @@
-export function formatMoney(amount: string | number, currency = 'INR'): string {
+export function formatMoney(amount: string | number | null, currency = 'INR'): string {
+  if (amount === null) return 'Fare to be confirmed';
   const num = Number(amount);
   if (Number.isNaN(num)) return `${currency} ${amount}`;
   if (currency === 'INR') {

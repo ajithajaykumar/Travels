@@ -3,7 +3,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowRight, Briefcase, CheckCircle2, Clock, MapPin, Star, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { BookingSection } from '../components/BookingSection';
+import { BookingSection, type BookingPrefill } from '../components/BookingSection';
 import { Footer } from '../components/Footer';
 import { VehicleModal } from '../components/VehicleModal';
 import { useSiteData } from '../context/SiteDataContext';
@@ -12,14 +12,19 @@ import type { Vehicle } from '../types';
 
 gsap.registerPlugin(ScrollTrigger);
 
+const defaultBookingIntro = 'Request a 4-seater or 6-seater cab online and KGR Travels will confirm your trip.';
+const oldBookingIntros = [
+  'Comfortable 4-seater & 6-seater cabs with verified drivers, upfront ₹ fares, and instant online booking.',
+  'Plan a trip in a 4-seater or 6-seater cab, then call to confirm the fare and pickup time.',
+  'Choose a 4-seater or 6-seater cab, then request a ride online or call to book.',
+];
+
 export function HomePage() {
   const { data, loading } = useSiteData();
   const heroBgRef = useRef<HTMLImageElement | null>(null);
   const heroContainerRef = useRef<HTMLElement | null>(null);
 
-  const [selectedVehicleId, setSelectedVehicleId] = useState('');
-  const [selectedDestText, setSelectedDestText] = useState<string | undefined>();
-  const [selectedDestId, setSelectedDestId] = useState<string | undefined>();
+  const [bookingPrefill, setBookingPrefill] = useState<BookingPrefill | null>(null);
   const [modalVehicle, setModalVehicle] = useState<Vehicle | null>(null);
 
   const vehicles = data?.vehicles || [];
@@ -27,12 +32,8 @@ export function HomePage() {
   const reviews = data?.reviews || [];
   const content = data?.content;
   const currency = data?.currency || 'INR';
-
-  useEffect(() => {
-    if (!selectedVehicleId && vehicles.length > 0) {
-      setSelectedVehicleId(vehicles[0].id);
-    }
-  }, [vehicles, selectedVehicleId]);
+  const savedIntro = content?.hero_subheadline;
+  const bookingIntro = savedIntro && !oldBookingIntros.includes(savedIntro) ? savedIntro : defaultBookingIntro;
 
   useEffect(() => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -45,10 +46,8 @@ export function HomePage() {
     return () => ctx.revert();
   }, []);
 
-  const jumpToBooking = (vehicleId?: string, destName?: string, destId?: string) => {
-    if (vehicleId) setSelectedVehicleId(vehicleId);
-    if (destName) setSelectedDestText(destName);
-    if (destId) setSelectedDestId(destId);
+  const jumpToBooking = (prefill: BookingPrefill = {}) => {
+    setBookingPrefill(prefill);
     document.getElementById('reserve')?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -82,8 +81,7 @@ export function HomePage() {
               {content?.hero_headline || 'KGR Travels — AC & Non-AC Rides'}
             </h1>
             <p className="max-w-xl text-sm sm:text-base leading-relaxed text-slate-200">
-              {content?.hero_subheadline ||
-                'Comfortable 4-seater & 6-seater cabs with verified drivers, upfront ₹ fares, and instant online booking.'}
+              {bookingIntro}
             </p>
 
             <div className="flex flex-wrap items-center gap-2.5 pt-1 text-xs font-medium text-white/95">
@@ -104,7 +102,7 @@ export function HomePage() {
                 onClick={() => jumpToBooking()}
                 className="rounded-xl bg-orange-600 px-5 py-3 text-sm font-semibold text-white shadow-md transition hover:bg-orange-700"
               >
-                Book Your Cab Now
+                Plan Your Cab Ride
               </button>
               <a
                 href="#fleet"
@@ -122,10 +120,10 @@ export function HomePage() {
         vehicles={vehicles}
         destinations={destinations}
         currency={currency}
-        selectedVehicleId={selectedVehicleId}
-        selectedDestinationText={selectedDestText}
-        selectedDestinationId={selectedDestId}
-        onSelectVehicleId={setSelectedVehicleId}
+        bookingPhone={data?.contact?.phone}
+        localMinimumHours={data?.pricing_rules?.find((rule) => rule.trip_type === 'local')?.min_hours}
+        loading={loading}
+        prefill={bookingPrefill}
       />
 
       {/* 3. Indian Cab Fleet & Tariff Cards */}
@@ -233,7 +231,7 @@ export function HomePage() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => jumpToBooking(vehicle.id)}
+                            onClick={() => jumpToBooking({ vehicleId: vehicle.id })}
                             className="inline-flex items-center gap-1 rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
                           >
                             Book <ArrowRight className="h-3.5 w-3.5" />
@@ -302,7 +300,7 @@ export function HomePage() {
                     </div>
                     <button
                       type="button"
-                      onClick={() => jumpToBooking(undefined, dest.name, dest.id)}
+                      onClick={() => jumpToBooking({ destination: dest })}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-orange-600 px-4 py-2 text-xs font-semibold text-white hover:bg-orange-700"
                     >
                       Book Route <ArrowRight className="h-3.5 w-3.5" />
@@ -389,7 +387,7 @@ export function HomePage() {
         vehicle={modalVehicle}
         currency={currency}
         onClose={() => setModalVehicle(null)}
-        onSelectForBooking={(id) => jumpToBooking(id)}
+        onSelectForBooking={(vehicleId) => jumpToBooking({ vehicleId })}
       />
     </main>
   );

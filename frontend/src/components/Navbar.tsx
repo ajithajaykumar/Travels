@@ -6,10 +6,9 @@ import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 
 const NAV_LINKS = [
-  { label: 'Book Cab', href: '/#reserve' },
   { label: 'Cars', href: '/#fleet' },
   { label: 'Routes', href: '/#destinations' },
-  { label: 'Track Booking', href: '/track' },
+  { label: 'Booking History', href: '/booking-history' },
   { label: 'Contact', href: '/#contact' },
 ];
 
@@ -154,26 +153,20 @@ export function Navbar() {
               </button>
             </>
           ) : (
-            <>
-              <Link
-                to="/login"
-                className="inline-flex h-9 items-center px-3.5 text-sm font-semibold text-slate-700 hover:text-blue-700"
-              >
-                Login
-              </Link>
-              <button
-                type="button"
-                onClick={() => handleNavClick('/#reserve')}
-                className="inline-flex h-9 items-center rounded-lg bg-blue-700 px-4 text-xs font-semibold text-white shadow-sm transition hover:bg-blue-800"
-              >
-                Book Now
-              </button>
-            </>
+            <Link to="/login" className="inline-flex h-9 items-center whitespace-nowrap px-2 text-xs font-medium text-slate-600 hover:text-blue-700">
+              Sign in
+            </Link>
           )}
+          <button type="button" onClick={() => handleNavClick('/#reserve')} className="inline-flex h-9 items-center whitespace-nowrap rounded-lg bg-blue-700 px-3 text-sm font-semibold text-white hover:bg-blue-800">
+            Book a cab
+          </button>
         </div>
 
         {/* Mobile Actions */}
         <div className="lg:hidden flex items-center gap-2 relative">
+          <button type="button" onClick={() => handleNavClick('/#reserve')} aria-label="Book a cab" className="inline-flex h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-2 text-sm font-semibold text-white hover:bg-blue-800">
+            <CarFront className="h-4 w-4" aria-hidden="true" /> <span className="hidden min-[375px]:inline">Book</span>
+          </button>
           {rawLocations.length > 1 ? (
             <div className="relative">
               <button
@@ -269,20 +262,9 @@ export function Navbar() {
                     </button>
                   </>
                 ) : (
-                  <>
-                    <Link
-                      to="/login"
-                      className="flex h-11 items-center justify-center rounded-lg border border-slate-300 text-sm font-semibold text-slate-800"
-                    >
-                      Customer Login
-                    </Link>
-                    <Link
-                      to="/register"
-                      className="flex h-11 items-center justify-center rounded-lg bg-blue-700 text-sm font-semibold text-white"
-                    >
-                      Create Free Account
-                    </Link>
-                  </>
+                  <Link to="/login" onClick={() => setMobileOpen(false)} className="py-2 text-sm font-medium text-slate-600 hover:text-blue-700">
+                    Customer sign in
+                  </Link>
                 )}
               </div>
             </div>

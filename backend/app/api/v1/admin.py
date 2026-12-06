@@ -1,10 +1,11 @@
+from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
 import pyotp
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -102,19 +103,38 @@ async def get_analytics(
 @router.get("/bookings")
 async def admin_list_bookings(
     status_filter: Optional[str] = Query(default=None, alias="status"),
+    search: str = Query(default="", max_length=255),
+    travel_date: date | None = Query(default=None),
     page: int = Query(default=1, ge=1, le=500),
     page_size: int = Query(default=25, ge=1, le=100),
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    stmt = select(Booking).options(
+    filters = []
+    if status_filter:
+        filters.append(Booking.status == status_filter)
+    if travel_date is not None:
+        filters.append(Booking.travel_date == travel_date)
+
+    term = search.strip()
+    if term:
+        matches = [
+            column.icontains(term, autoescape=True)
+            for column in (
+                Booking.booking_reference, Booking.customer_name, Booking.customer_email,
+                Booking.customer_phone, Booking.pickup_location, Booking.destination_text,
+            )
+        ]
+        matches.append(Booking.vehicle.has(Vehicle.name.icontains(term, autoescape=True)))
+        digits = term.translate(str.maketrans("", "", "+- ()\t"))
+        if digits.isascii() and digits.isdecimal():
+            matches.append(func.regexp_replace(Booking.customer_phone, "[^0-9]", "", "g").contains(digits))
+        filters.append(or_(*matches))
+
+    stmt = select(Booking).where(*filters).options(
         selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history)
     )
-    count_stmt = select(func.count(Booking.id))
-    if status_filter:
-        stmt = stmt.where(Booking.status == status_filter)
-        count_stmt = count_stmt.where(Booking.status == status_filter)
-
+    count_stmt = select(func.count(Booking.id)).where(*filters)
     total = await db.scalar(count_stmt) or 0
     rows = (
         await db.scalars(stmt.order_by(Booking.created_at.desc()).offset((page - 1) * page_size).limit(page_size))

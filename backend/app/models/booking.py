@@ -31,6 +31,7 @@ class Booking(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     booking_reference: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    request_id: Mapped[Optional[uuid.UUID]] = mapped_column(UUID(as_uuid=True), unique=True, nullable=True)
     customer_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -57,7 +58,7 @@ class Booking(Base):
     customer_email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     requirements: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
-    quoted_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    quoted_price: Mapped[Optional[Decimal]] = mapped_column(Numeric(12, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(8), nullable=False, default="USD")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", index=True)
     rejection_reason: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)

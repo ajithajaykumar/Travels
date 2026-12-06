@@ -323,7 +323,7 @@ async def seed_database() -> dict[str, str]:
                     "brand_name": "KGR Travels",
                     "hero_eyebrow": "OUTSTATION & LOCAL HOURLY CABS",
                     "hero_headline": "KGR Travels — AC & Non-AC Rides",
-                    "hero_subheadline": "Comfortable 4-seater & 6-seater cabs with verified drivers, upfront ₹ fares, and instant online booking.",
+                    "hero_subheadline": "Request a 4-seater or 6-seater cab online and KGR Travels will confirm your trip.",
                     "experiences": [
                         {
                             "title": "Local Hourly City Rides",
