@@ -768,11 +768,17 @@ export function BookingSection({
                   type="password"
                   autoComplete={authTab === 'login' ? 'current-password' : 'new-password'}
                   required
+                  minLength={authTab === 'login' ? undefined : 8}
+                  maxLength={128}
+                  aria-describedby={authTab === 'login' ? undefined : 'booking-password-hint'}
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder={authTab === 'login' ? 'Password' : 'Password (10+ chars, Aa1!)'}
+                  placeholder="Password"
                   className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
+                {authTab !== 'login' && (
+                  <p id="booking-password-hint" className="text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
+                )}
 
                 <button
                   type="submit"

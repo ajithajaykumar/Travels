@@ -5,21 +5,19 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+MIN_PASSWORD_LENGTH = 8
+
 
 class StrictSchema(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
 def validate_password_strength(v: str) -> str:
-    if len(v) < 10 or len(v) > 128:
-        raise ValueError("Password must be between 10 and 128 characters")
-    if not re.search(r"[A-Z]", v):
+    if len(v) < MIN_PASSWORD_LENGTH or len(v) > 128:
+        raise ValueError(f"Password must be between {MIN_PASSWORD_LENGTH} and 128 characters")
+    if not any(char.isupper() for char in v):
         raise ValueError("Password must contain at least one uppercase letter")
-    if not re.search(r"[a-z]", v):
-        raise ValueError("Password must contain at least one lowercase letter")
-    if not re.search(r"\d", v):
-        raise ValueError("Password must contain at least one digit")
-    if not re.search(r"[^A-Za-z0-9]", v):
+    if not any(not char.isalnum() and not char.isspace() for char in v):
         raise ValueError("Password must contain at least one special character")
     return v
 
@@ -28,7 +26,7 @@ class RegisterRequest(StrictSchema):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=120)
     phone: str = Field(min_length=6, max_length=32)
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
     @field_validator("password")
     @classmethod
@@ -71,7 +69,7 @@ class ForgotPasswordRequest(StrictSchema):
 
 class ResetPasswordRequest(StrictSchema):
     token: str = Field(min_length=16, max_length=200)
-    new_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
     @field_validator("new_password")
     @classmethod
@@ -93,7 +91,7 @@ class UpdateProfileRequest(StrictSchema):
 
 class ChangePasswordRequest(StrictSchema):
     current_password: str = Field(min_length=1, max_length=128)
-    new_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
 
     @field_validator("new_password")
     @classmethod

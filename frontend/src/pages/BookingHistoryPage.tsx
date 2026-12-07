@@ -5,7 +5,7 @@ import { Footer } from '../components/Footer';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { apiRequest } from '../lib/api';
-import { getSavedBookings, trackingPath } from '../lib/bookingHistory';
+import { bookingHistoryRegisterPath, bookingHistorySignInPath, getSavedBookings, trackingPath } from '../lib/bookingHistory';
 import { formatMoney } from '../lib/format';
 import type { Booking } from '../types';
 
@@ -18,7 +18,7 @@ function dateLabel(value: string): string {
   return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
 }
 
-function AccountBookings() {
+function AccountBookings({ email }: { email: string }) {
   const [page, setPage] = useState(1);
   const [retry, setRetry] = useState(0);
   const [result, setResult] = useState<{ items: Booking[]; total: number } | null>(null);
@@ -44,7 +44,10 @@ function AccountBookings() {
   return (
     <section aria-labelledby="account-bookings" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="account-bookings" className="text-xl font-bold text-slate-900">Account bookings</h2>
+        <div>
+          <h2 id="account-bookings" className="text-xl font-bold text-slate-900">Account bookings</h2>
+          <p className="mt-1 break-all text-sm text-slate-600">Signed in as {email}. Newest requests first.</p>
+        </div>
         <Link to="/dashboard" className="text-sm font-semibold text-blue-800 hover:underline">Manage bookings in dashboard</Link>
       </div>
       {failed ? (
@@ -55,15 +58,15 @@ function AccountBookings() {
       ) : !result ? (
         <p role="status" className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Loading your account bookings…</p>
       ) : result.items.length === 0 ? (
-        <p className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">Your account has no bookings on this page.</p>
+        <p className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-600">No bookings found for this account. Check that you used this email when you booked.</p>
       ) : (
         <ul className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">
           {result.items.map((booking) => (
             <li key={booking.id} className="flex flex-wrap items-center justify-between gap-4 p-4 sm:p-5">
               <div className="min-w-0 space-y-1">
-                <p className="break-words font-semibold text-slate-900">{booking.pickup_location} → {booking.destination_text}</p>
+                <p className="break-all font-semibold text-slate-900">{booking.booking_reference}</p>
+                <p className="break-words text-sm text-slate-700">{booking.pickup_location} → {booking.destination_text}</p>
                 <p className="text-sm text-slate-600">{dateLabel(booking.travel_date)} at {booking.pickup_time.slice(0, 5)} IST · {formatMoney(booking.quoted_price, booking.currency)}</p>
-                <p className="text-xs font-medium text-slate-600">{booking.booking_reference}</p>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <StatusBadge status={booking.status} />
@@ -85,7 +88,7 @@ function AccountBookings() {
 }
 
 export default function BookingHistoryPage() {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const [savedBookings, setSavedBookings] = useState(getSavedBookings);
 
   useEffect(() => {
@@ -105,7 +108,18 @@ export default function BookingHistoryPage() {
           <Link to="/track" className={actionClass}><Search className="h-4 w-4" aria-hidden="true" /> Track by reference</Link>
         </header>
 
-        {user && <AccountBookings key={user.id} />}
+        {user ? <AccountBookings key={user.id} email={user.email} /> : !loading && (
+          <section aria-labelledby="find-booking-reference" className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+            <div>
+              <h2 id="find-booking-reference" className="text-xl font-bold text-slate-900">Missing a booking reference?</h2>
+              <p className="mt-1 text-sm text-slate-600">Sign in with the same email you used to book. Your latest and past references will appear here, newest first.</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-4">
+              <Link to={bookingHistorySignInPath} className="inline-flex min-h-11 items-center rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800">Sign in to find references</Link>
+              <Link to={bookingHistoryRegisterPath} className="text-sm font-semibold text-blue-800 hover:underline">Create an account</Link>
+            </div>
+          </section>
+        )}
 
         <section aria-labelledby="saved-bookings" className="space-y-3">
           <div>
@@ -114,7 +128,7 @@ export default function BookingHistoryPage() {
           </div>
           {savedBookings.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-5 text-sm text-slate-700">
-              <p>Your recent cab requests will appear here. <Link to="/track?recover=1" className="font-semibold text-blue-800 hover:underline">Recover a missing reference</Link> if you booked earlier or on another device.</p>
+              <p>Recent cab requests you book or track in this browser will appear here.</p>
             </div>
           ) : (
             <ul className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white">

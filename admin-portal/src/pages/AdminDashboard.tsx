@@ -1977,7 +1977,7 @@ export default function AdminDashboard() {
               >
                 <input required type="email" placeholder="Admin Email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <input required placeholder="Full Name" value={newAdmin.full_name} onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
-                <input required type="password" placeholder="Strong Password (10+ chars)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
+                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password" aria-label="Password" placeholder="Password (8+ chars, uppercase, symbol)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <select value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="admin">Admin</option>
                   <option value="super_admin">Super Admin</option>

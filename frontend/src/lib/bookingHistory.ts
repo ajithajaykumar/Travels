@@ -1,6 +1,9 @@
 const storageKey = 'kgr-booking-history';
 const recentLimit = 20;
 
+export const bookingHistorySignInPath = '/login?from=booking-history';
+export const bookingHistoryRegisterPath = '/register?from=booking-history';
+
 export interface SavedBooking {
   reference: string;
   travelDate: string;

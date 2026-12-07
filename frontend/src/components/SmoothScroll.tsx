@@ -5,6 +5,17 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
 gsap.registerPlugin(ScrollTrigger);
 
+let activeLenis: Lenis | null = null;
+
+export function pauseSmoothScroll() {
+  const lenis = activeLenis;
+  if (!lenis || lenis.isStopped) return;
+  lenis.stop();
+  return () => {
+    if (activeLenis === lenis) lenis.start();
+  };
+}
+
 export function SmoothScroll() {
   useEffect(() => {
     const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -16,6 +27,7 @@ export function SmoothScroll() {
       smoothWheel: true,
       touchMultiplier: 1.5,
     });
+    activeLenis = lenis;
 
     lenis.on('scroll', ScrollTrigger.update);
 
@@ -28,6 +40,7 @@ export function SmoothScroll() {
     return () => {
       gsap.ticker.remove(tick);
       lenis.destroy();
+      activeLenis = null;
     };
   }, []);
 

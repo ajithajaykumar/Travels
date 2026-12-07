@@ -133,8 +133,7 @@ export function RegisterPage() {
         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 sm:p-8 shadow-card space-y-5"
       >
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Free Registration</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">Create Customer Account</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Create Customer Account</h1>
         </div>
 
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
@@ -184,16 +183,20 @@ export function RegisterPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Password (10+ chars, upper, lower, digit, symbol)
-              </label>
+              <label htmlFor="registration-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
               <input
+                id="registration-password"
                 type="password"
                 required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                aria-describedby="registration-password-hint"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
+              <p id="registration-password-hint" className="mt-1 text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
             </div>
             <button
               type="submit"
@@ -338,14 +341,21 @@ export function ResetPasswordPage() {
           <p className="text-sm text-emerald-700">{msg}</p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            <label htmlFor="reset-password" className="sr-only">New password</label>
             <input
+              id="reset-password"
               type="password"
               required
+              minLength={8}
+              maxLength={128}
+              autoComplete="new-password"
+              aria-describedby="reset-password-hint"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="New strong password (10+ chars)"
+              placeholder="New password"
               className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
+            <p id="reset-password-hint" className="text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
             <button
               type="submit"
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white"

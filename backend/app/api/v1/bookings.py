@@ -5,7 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -255,7 +255,7 @@ async def lookup_guest_booking(
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
         .where(
             Booking.booking_reference == payload.booking_reference.upper(),
-            Booking.customer_email == payload.customer_email.lower(),
+            func.lower(Booking.customer_email) == payload.customer_email.lower(),
         )
     )
     if not booking:
@@ -263,12 +263,24 @@ async def lookup_guest_booking(
     return BookingOut.model_validate(booking)
 
 
-async def _email_booking_references(customer_email: str) -> None:
+def _account_booking_scope(user: User) -> ColumnElement[bool]:
+    owned = Booking.customer_id == user.id
+    if not user.email_verified:
+        return owned
+
+    matching_guest = and_(
+        Booking.customer_id.is_(None),
+        func.lower(Booking.customer_email) == user.email.lower(),
+    )
+    return or_(owned, matching_guest)
+
+
+async def _email_booking_references(customer_email: str, booking_scope: ColumnElement[bool]) -> None:
     async with AsyncSessionLocal() as db:
         references = (await db.execute(
             select(Booking.booking_reference, Booking.travel_date)
-            .where(Booking.customer_email == customer_email)
-            .order_by(Booking.created_at.desc())
+            .where(booking_scope)
+            .order_by(Booking.created_at.desc(), Booking.id.desc())
             .limit(5)
         )).all()
         if not references:
@@ -293,14 +305,18 @@ async def recover_booking_reference(
     payload: BookingReferenceRecoveryRequest,
     request: Request,
     background_tasks: BackgroundTasks,
+    current_user: User = Depends(require_customer),
 ) -> dict[str, str]:
+    email = current_user.email.lower()
+    if not current_user.email_verified or payload.customer_email.lower() != email:
+        raise HTTPException(status_code=403, detail="Use your verified account email to recover booking references.")
+
     if not get_settings().SMTP_HOST.strip():
         raise HTTPException(status_code=503, detail="Email recovery is unavailable. Call KGR Travels for help finding your booking.")
 
-    email = payload.customer_email.lower()
     await rate_limiter.check(f"booking-recovery:ip:{get_client_ip(request)}", limit=8, window_seconds=900)
     await rate_limiter.check(f"booking-recovery:email:{hash_token(email)}", limit=2, window_seconds=900)
-    background_tasks.add_task(_email_booking_references, email)
+    background_tasks.add_task(_email_booking_references, email, _account_booking_scope(current_user))
     return {"message": "If this email matches a booking, we'll send your recent references."}
 
 
@@ -311,15 +327,14 @@ async def list_my_bookings(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    total = await db.scalar(
-        select(func.count(Booking.id)).where(Booking.customer_id == current_user.id)
-    )
+    booking_scope = _account_booking_scope(current_user)
+    total = await db.scalar(select(func.count(Booking.id)).where(booking_scope))
     rows = (
         await db.scalars(
             select(Booking)
             .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
-            .where(Booking.customer_id == current_user.id)
-            .order_by(Booking.created_at.desc())
+            .where(booking_scope)
+            .order_by(Booking.created_at.desc(), Booking.id.desc())
             .offset((page - 1) * page_size)
             .limit(page_size)
         )
@@ -341,7 +356,7 @@ async def get_my_booking_detail(
     booking = await db.scalar(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
-        .where(Booking.id == booking_id, Booking.customer_id == current_user.id)
+        .where(Booking.id == booking_id, _account_booking_scope(current_user))
     )
     if not booking:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Reservation not found.")
@@ -359,7 +374,7 @@ async def cancel_my_booking(
     booking = await db.scalar(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
-        .where(Booking.id == booking_id, Booking.customer_id == current_user.id)
+        .where(Booking.id == booking_id, _account_booking_scope(current_user))
         .with_for_update()
     )
     if not booking:
