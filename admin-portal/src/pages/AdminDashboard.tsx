@@ -127,7 +127,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { reload: reloadSite } = useSiteData();
   const [active, setActive] = useState<AdminModule>('analytics');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -521,6 +521,13 @@ export default function AdminDashboard() {
                 className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700 transition"
               >
                 <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin text-blue-600' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={logout}
+                className="h-9 shrink-0 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-blue-700"
+              >
+                Sign out
               </button>
             </div>
           </div>

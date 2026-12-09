@@ -8,7 +8,7 @@ import { getBookingPhone } from '../lib/format';
 
 const NAV_LINKS = [
   { label: 'Cars', href: '/#fleet' },
-  { label: 'Routes', href: '/#destinations' },
+  { label: 'Routes', href: '/#all-routes' },
   { label: 'Booking History', href: '/booking-history' },
   { label: 'Contact', href: '/#contact' },
 ];

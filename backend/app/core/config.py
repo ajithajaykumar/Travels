@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_SECONDS: int = 604800
     ADMIN_REAUTH_EXPIRE_SECONDS: int = 300
     ADMIN_AUTH_REQUIRED: bool = True
+    ADMIN_MFA_REQUIRED: bool = True
 
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = "lax"

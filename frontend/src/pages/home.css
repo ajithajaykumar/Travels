@@ -282,7 +282,7 @@
   border-radius: 27px;
   background: linear-gradient(125deg, #f8f9fe, #fafbfe);
   box-shadow: 0 11px 25px #123a8237, inset 0 1px 0 #fff;
-  padding: 17px 27px 27px;
+  padding: 32px 36px 42px;
 }
 
 .home-booking-header {
@@ -318,7 +318,7 @@
   grid-template-columns: .98fr 1fr auto;
   gap: 10px;
   width: min(100%, 832px);
-  margin: 23px auto 16px;
+  margin: 28px auto 30px;
 }
 
 .home-booking-steps li {
@@ -340,13 +340,13 @@
 
 .home-trip-form {
   display: grid;
-  grid-template-columns: minmax(0, 2.17fr) minmax(0, 1.21fr) minmax(0, 1.25fr) minmax(0, .96fr) minmax(0, .96fr) minmax(0, 1.06fr);
-  gap: 12px 20px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.35fr) minmax(0, 1.05fr) minmax(0, 1.05fr) minmax(0, 1.05fr);
+  gap: 26px 20px;
   align-items: end;
 }
 
 .home-trip-field,
-.home-trip-type legend {
+.home-trip-type-label {
   display: block;
   min-width: 0;
   color: var(--home-deep);
@@ -356,23 +356,25 @@
   letter-spacing: -.02em;
 }
 
-.home-trip-type legend { padding-inline: 2px; }
-.home-trip-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 5px; }
+.home-trip-type { grid-column: 1 / -1; padding-block: 6px 8px; }
+.home-trip-type-row { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.home-trip-type-label { font-size: 14px; white-space: nowrap; }
+.home-trip-options { display: grid; grid-template-columns: repeat(3, minmax(150px, 190px)); gap: 12px; margin-top: 0; }
 .home-trip-option {
   display: flex;
-  min-height: 50px;
+  min-height: 54px;
   height: 100%;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   border: 1px solid #d3def3;
-  border-radius: 12px;
+  border-radius: 14px;
   background: #fbfcff;
-  padding: 4px 5px;
+  padding: 6px 14px;
   color: var(--home-deep);
   font-size: 13px;
   font-weight: 600;
-  line-height: 1.16;
+  line-height: 1.2;
   text-align: center;
   box-shadow: 0 2px 4px #1734670c;
 }
@@ -388,9 +390,9 @@
 .home-field {
   width: 100%;
   min-width: 0;
-  min-height: 50px;
+  min-height: 54px;
   border: 1px solid #d3def3;
-  border-radius: 12px;
+  border-radius: 14px;
   background: #fafbff;
   padding-inline: 12px;
   color: var(--home-deep);
@@ -415,17 +417,17 @@
 .home-date-empty:not(:focus) { color: transparent; }
 .home-date-placeholder { position: absolute; top: 50%; left: 40px; transform: translateY(-50%); pointer-events: none; font-size: 13px; font-weight: 600; }
 .home-date-field:focus + .home-date-placeholder { display: none; }
-.home-check-fare { display: flex; grid-column: 6; grid-row: 1; min-height: 50px; align-items: center; justify-content: center; gap: 10px; border-radius: 14px; background: linear-gradient(110deg, #ff6a04, #ff7b16); color: #fff; padding-inline: 10px; font-size: 15px; font-weight: 800; white-space: nowrap; box-shadow: inset 0 0 20px #e6500928; }
+.home-check-fare { display: flex; grid-column: 5; grid-row: 2; min-height: 54px; align-items: center; justify-content: center; gap: 10px; border-radius: 14px; background: linear-gradient(110deg, #ff6a04, #ff7b16); color: #fff; padding-inline: 14px; font-size: 15px; font-weight: 800; white-space: nowrap; box-shadow: inset 0 0 20px #e6500928; }
 .home-check-fare:hover { background: #e85b05; }
 .home-check-fare svg, .home-view-routes svg { width: 19px; height: 19px; flex: none; }
-.home-return-date { grid-column: 4 / 6; grid-row: 2; }
+.home-return-date { grid-column: 3 / 5; grid-row: 3; }
 .home-trip-error { grid-column: 1 / -1; }
 
 .home-discover {
   position: relative;
   isolation: isolate;
   scroll-margin-top: 100px;
-  padding-bottom: 42px;
+  padding-bottom: 44px;
   overflow: hidden;
   background:
     radial-gradient(ellipse 540px 320px at 104% 90%, #e4ecff8c 0 54%, transparent 78%),
@@ -446,6 +448,11 @@
 .home-benefits svg { width: 37px; height: 37px; flex: none; stroke-width: 2.45; }
 
 .home-route-preview { position: relative; width: calc(100% - max(2rem, env(safe-area-inset-left) + env(safe-area-inset-right))); max-width: 80rem; margin: 46px auto 0; color: #0b285e; }
+.home-route-preview-inline { width: 100%; max-width: none; margin: 0; }
+.home-route-preview-inline::before { display: none; }
+.home-route-preview-inline .home-route-heading { margin-bottom: 12px; }
+.home-route-preview-inline .home-route-heading h3 { font-size: 20px; font-weight: 800; line-height: 1.15; letter-spacing: -.035em; color: #0b285e; }
+.home-route-preview-inline .home-route-heading p { margin-top: 2px; font-size: 14px; font-weight: 600; color: #455881; }
 .home-route-preview::before { position: absolute; z-index: -1; top: 1px; right: calc(100% - 2px); width: 148px; height: 159px; background: url('/images/kgr-home-routes.webp') left top / 200% 200%; filter: grayscale(1) sepia(1) hue-rotate(172deg) saturate(3.4); opacity: .22; mask-image: radial-gradient(ellipse at 60% 63%, #000 23%, transparent 75%); content: ''; pointer-events: none; }
 
 .home-section-ice {
@@ -472,7 +479,7 @@
 .home-view-routes { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 39px; margin: 0 -6px 8px 0; border: 1px solid #2452fa; border-radius: 22px; padding-inline: 17px; color: #043afd; font-size: 13px; font-weight: 800; white-space: nowrap; }
 .home-view-routes:hover { background: #e1e9ff; }
 .home-route-grid { display: grid; grid-template-columns: minmax(0, 1.023fr) minmax(0, 1fr) minmax(0, 1.03fr) minmax(0, 1.04fr); gap: 19px; }
-.home-route-card { position: relative; isolation: isolate; display: flex; align-items: end; min-height: 148px; overflow: hidden; border-radius: 14px; background: #122849; color: #fff; text-align: left; }
+.home-route-card { position: relative; isolation: isolate; display: flex; width: 100%; align-items: end; min-height: 196px; overflow: hidden; border-radius: 16px; background: #122849; color: #fff; text-align: left; }
 .home-route-photo { position: absolute; z-index: -1; inset: 0; background-image: url('/images/kgr-home-routes.webp'); background-size: 200% 200%; transition: transform .2s ease; }
 .home-route-photo-1 { background-position: left top; }
 .home-route-photo-2 { background-position: right top; }
@@ -494,8 +501,9 @@
   .home-nav-links { gap: 20px; }
   .home-nav-actions { gap: 12px; }
   .home-booking { width: calc(100% - 46px); }
-  .home-booking-panel { padding-inline: 22px; }
-  .home-trip-form { gap: 12px 10px; }
+  .home-booking-panel { padding: 28px 24px 36px; }
+  .home-trip-form { gap: 22px 12px; }
+  .home-trip-options { grid-template-columns: repeat(3, minmax(132px, 175px)); gap: 10px; }
   .home-trip-option { font-size: 12px; }
   .home-field-leading { padding-left: 32px; }
   .home-field-icon { left: 9px; width: 15px; height: 15px; }
@@ -516,10 +524,12 @@
   .home-hero-art img { height: 100%; object-fit: cover; object-position: 55%; }
   .home-hero-art::after { position: absolute; inset: 0; background: linear-gradient(90deg, #0b254bd9, #0c2e5140 65%, transparent); content: ''; }
   .home-hero-trail { opacity: .6; }
-  .home-trip-form { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 13px 15px; }
-  .home-trip-type { grid-column: span 2; }
-  .home-check-fare { grid-column: 4; grid-row: auto; }
-  .home-return-date { grid-column: auto; grid-row: auto; }
+  .home-trip-form { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px 14px; }
+  .home-trip-type { grid-column: 1 / -1; padding-block: 4px 6px; }
+  .home-trip-type-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .home-trip-options { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .home-check-fare { grid-column: 1 / -1; grid-row: auto; }
+  .home-return-date { grid-column: span 2; grid-row: auto; }
   .home-route-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-route-caption { padding-inline: 16px; }
   .home-benefits li { gap: 10px; padding-inline: 8px; font-size: 14px; }
@@ -552,7 +562,7 @@
   .home-hero-promises li + li { padding-left: 6px; }
   .home-hero-promises svg { width: 15px; height: 15px; }
   .home-booking { width: calc(100% - 24px); }
-  .home-booking-panel { border-radius: 21px; padding: 16px 13px; }
+  .home-booking-panel { border-radius: 21px; padding: 22px 16px 28px; }
   .home-booking-header { gap: 11px; padding-left: 0; }
   .home-booking-calendar { width: 32px; height: 32px; }
   .home-booking-header h2 { font-size: 22px; }
@@ -563,11 +573,12 @@
   .home-booking-steps li:last-child { padding-right: 0; }
   .home-booking-steps li:not(:last-child)::after { min-width: 4px; margin-inline: 2px; }
   .home-step-number { width: 20px; height: 20px; }
-  .home-trip-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 10px; }
-  .home-check-fare { grid-column: 1 / -1; }
-  .home-field { min-height: 46px; font-size: 16px; }
+  .home-trip-form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .home-trip-options { gap: 6px; }
+  .home-check-fare { grid-column: 1 / -1; min-height: 50px; }
+  .home-field { min-height: 50px; font-size: 16px; }
   .home-field::placeholder { font-size: 13px; }
-  .home-trip-option { min-height: 46px; }
+  .home-trip-option { min-height: 50px; padding: 4px 6px; }
   .home-date-placeholder { font-size: 14px; }
   .home-return-date { grid-column: 1 / -1; }
   .home-benefits { grid-template-columns: repeat(2, minmax(0, 1fr)); width: calc(100% - 20px); gap: 16px 0; margin-top: 27px; }
@@ -575,18 +586,19 @@
   .home-benefits li:nth-child(3) { border-left: 0; }
   .home-benefits svg { width: 24px; height: 24px; }
   .home-route-preview { margin-top: 31px; }
+  .home-route-preview-inline { margin: 0; }
   .home-route-preview::before { display: none; }
   .home-route-heading { gap: 9px; }
   .home-route-heading h2 { font-size: 24px; }
   .home-route-heading p { font-size: 12px; line-height: 1.2; }
   .home-view-routes { margin: 0; min-height: 35px; padding-inline: 10px; font-size: 10px; gap: 3px; }
   .home-view-routes svg { width: 15px; height: 15px; }
-  .home-route-grid { gap: 9px; }
-  .home-route-card { min-height: 108px; border-radius: 10px; }
-  .home-route-caption { min-height: 36px; padding: 5px 6px; gap: 4px; font-size: 10px; line-height: 1.2; }
-  .home-route-pin { width: 13px; height: 13px; }
-  .home-route-arrow { width: 22px; height: 22px; }
-  .home-route-arrow svg { width: 13px; height: 13px; }
+  .home-route-grid { grid-template-columns: 1fr; gap: 20px; }
+  .home-route-card { min-height: 172px; border-radius: 16px; }
+  .home-route-caption { min-height: 44px; padding: 7px 14px; gap: 8px; font-size: 13px; line-height: 1.25; }
+  .home-route-pin { width: 17px; height: 17px; }
+  .home-route-arrow { width: 28px; height: 28px; }
+  .home-route-arrow svg { width: 15px; height: 15px; }
 }
 
 @media (max-width: 359px) {

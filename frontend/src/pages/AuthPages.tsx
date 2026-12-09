@@ -32,6 +32,10 @@ export function LoginPage() {
       }
       if (res.user) {
         setUser(res.user);
+        if (res.user.role === 'admin' || res.user.role === 'super_admin') {
+          navigate('/admin', { replace: true });
+          return;
+        }
         navigate(fromBookingHistory ? '/booking-history' : '/dashboard', { replace: fromBookingHistory });
       }
     } catch (err) {
@@ -411,8 +415,11 @@ export function AdminLoginPage() {
       });
       if (res.mfa_required) {
         setStep('mfa');
-      } else if (res.user) {
-        setError('This login is restricted to administrators with MFA.');
+      } else if (res.user?.role === 'admin' || res.user?.role === 'super_admin') {
+        setUser(res.user);
+        navigate('/admin', { replace: true });
+      } else {
+        setError('This login is restricted to administrators.');
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Authentication failed.');
@@ -465,20 +472,24 @@ export function AdminLoginPage() {
         {step === 'credentials' ? (
           <form onSubmit={handleCredentials} className="space-y-4">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
+              <label htmlFor="admin-email" className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
               <input
+                id="admin-email"
                 type="email"
                 required
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
+              <label htmlFor="admin-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
               <input
+                id="admin-password"
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -489,7 +500,7 @@ export function AdminLoginPage() {
               disabled={loading}
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
             >
-              {loading ? 'Verifying...' : 'Continue to MFA'}
+              {loading ? 'Verifying...' : 'Sign in'}
             </button>
           </form>
         ) : (
@@ -502,6 +513,8 @@ export function AdminLoginPage() {
               inputMode="numeric"
               pattern="\d{6}"
               maxLength={6}
+              aria-label="Authenticator code"
+              autoComplete="one-time-code"
               required
               autoFocus
               value={totpCode}

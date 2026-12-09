@@ -273,17 +273,20 @@ export function BookingSection({
         {step === 0 && (
           <form className="home-trip-form" onSubmit={continueFromTrip}>
             <fieldset className="home-trip-type min-w-0">
-              <legend>Trip Type</legend>
-              <div className="home-trip-options">
-                {TRIP_TYPES.map(({ value, label, detail }) => (
-                  <label key={value} className="min-w-0 cursor-pointer">
-                    <input type="radio" name="cab-trip-type" value={value} checked={tripType === value} onChange={() => setTripType(value)} className="peer sr-only" />
-                    <span className="home-trip-option peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2">
-                      <span>{label}</span>
-                      {detail && <span>{detail}</span>}
-                    </span>
-                  </label>
-                ))}
+              <legend className="sr-only">Trip Type</legend>
+              <div className="home-trip-type-row">
+                <span className="home-trip-type-label" aria-hidden="true">Trip Type</span>
+                <div className="home-trip-options">
+                  {TRIP_TYPES.map(({ value, label, detail }) => (
+                    <label key={value} className="min-w-0 cursor-pointer">
+                      <input type="radio" name="cab-trip-type" value={value} checked={tripType === value} onChange={() => setTripType(value)} className="peer sr-only" />
+                      <span className="home-trip-option peer-focus-visible:ring-2 peer-focus-visible:ring-blue-600 peer-focus-visible:ring-offset-2">
+                        <span>{label}</span>
+                        {detail && <span>{detail}</span>}
+                      </span>
+                    </label>
+                  ))}
+                </div>
               </div>
             </fieldset>
 

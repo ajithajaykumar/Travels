@@ -50,6 +50,7 @@ settings = get_settings()
 
 # Pre-computed dummy Argon2id hash to equalize timing when email does not exist
 _DUMMY_HASH = hash_password("Dummy!Password#TimingGuard99")
+_PASSWORD_ONLY_ADMIN_REFRESH_PREFIX = "password-only."
 
 
 @router.get("/csrf")
@@ -78,6 +79,8 @@ async def _issue_session(
     mfa_verified: bool,
 ) -> str:
     raw_refresh = generate_opaque_token(32)
+    if user.role in {"admin", "super_admin"} and not mfa_verified:
+        raw_refresh = _PASSWORD_ONLY_ADMIN_REFRESH_PREFIX + raw_refresh
     session_row = UserSession(
         user_id=user.id,
         token_family=uuid.uuid4(),
@@ -311,8 +314,7 @@ async def login(
     user.failed_login_attempts = 0
     user.locked_until = None
 
-    # Administrators MUST pass MFA before receiving an admin session
-    if user.role in {"admin", "super_admin"}:
+    if settings.ADMIN_MFA_REQUIRED and user.role in {"admin", "super_admin"}:
         if not user.mfa_enabled or not user.mfa_secret_encrypted:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -450,7 +452,7 @@ async def admin_reauthenticate(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password.")
 
-    if admin.mfa_enabled and admin.mfa_secret_encrypted:
+    if settings.ADMIN_MFA_REQUIRED and admin.mfa_enabled and admin.mfa_secret_encrypted:
         if not payload.totp_code:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="TOTP code required for re-authentication.")
         secret = decrypt_mfa_secret(admin.mfa_secret_encrypted)
@@ -531,8 +533,18 @@ async def refresh_session(
         clear_auth_cookies(response)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account inactive.")
 
+    is_admin = user.role in {"admin", "super_admin"}
+    password_only = raw_refresh.startswith(_PASSWORD_ONLY_ADMIN_REFRESH_PREFIX)
+    if is_admin and settings.ADMIN_MFA_REQUIRED and password_only:
+        session_row.revoked_at = now
+        await db.commit()
+        clear_auth_cookies(response)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in again to complete MFA.")
+
     session_row.revoked_at = now
     new_raw = generate_opaque_token(32)
+    if password_only:
+        new_raw = _PASSWORD_ONLY_ADMIN_REFRESH_PREFIX + new_raw
     db.add(
         UserSession(
             user_id=user.id,
@@ -543,7 +555,7 @@ async def refresh_session(
             expires_at=now + timedelta(seconds=settings.REFRESH_TOKEN_EXPIRE_SECONDS),
         )
     )
-    mfa_verified = user.role in {"admin", "super_admin"}
+    mfa_verified = is_admin and not password_only
     access_jwt = create_jwt_token(
         subject=str(user.id),
         token_type="access",

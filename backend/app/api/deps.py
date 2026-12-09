@@ -47,6 +47,8 @@ async def get_optional_user(
     user = await db.scalar(select(User).where(User.id == user_id))
     if not user or not user.is_active:
         return None
+    if settings.ADMIN_MFA_REQUIRED and user.role in {"admin", "super_admin"} and not payload.get("mfa_verified"):
+        return None
     return user
 
 
@@ -108,13 +110,6 @@ async def require_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges required.",
-        )
-    token = request.cookies.get(ACCESS_COOKIE_NAME)
-    payload = decode_jwt_token(token or "", expected_type="access") if token else None
-    if not payload or not payload.get("mfa_verified", False):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrator MFA verification required.",
         )
     return user
 

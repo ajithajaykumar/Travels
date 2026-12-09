@@ -206,7 +206,7 @@ async def seed_database() -> dict[str, str]:
                 "estimated_duration": "2h 45m",
                 "starting_price": Decimal("2400.00"),
                 "summary": "Direct outstation cabs from Chathiram Bus Stand, Trichy to Meenakshi Temple & Rameswaram.",
-                "image_url": "/images/india-route-agra.webp",
+                "image_url": "/images/route-madurai-rameswaram.webp",
                 "sort_order": 1,
             },
             {
@@ -217,7 +217,7 @@ async def seed_database() -> dict[str, str]:
                 "estimated_duration": "4h 15m",
                 "starting_price": Decimal("3200.00"),
                 "summary": "Experienced ghat-road drivers in 4-seater & 6-seater AC/Non-AC cars for hill station trips.",
-                "image_url": "/images/india-route-coorg.webp",
+                "image_url": "/images/route-kodaikanal-palani.webp",
                 "sort_order": 2,
             },
             {
@@ -228,7 +228,7 @@ async def seed_database() -> dict[str, str]:
                 "estimated_duration": "5h 45m",
                 "starting_price": Decimal("4600.00"),
                 "summary": "Comfortable one-way and round-trip highway rides from Trichy to Chennai and Pondicherry.",
-                "image_url": "/images/india-route-pune.webp",
+                "image_url": "/images/route-chennai-pondicherry.webp",
                 "sort_order": 3,
             },
         ]
@@ -333,7 +333,7 @@ async def seed_database() -> dict[str, str]:
                         {
                             "title": "Outstation Tamil Nadu Tours",
                             "subtitle": "Reliable highway cabs to Madurai, Rameswaram, Kodaikanal & Chennai.",
-                            "image": "/images/india-route-agra.webp",
+                            "image": "/images/route-chennai-pondicherry.webp",
                         },
                         {
                             "title": "AC & Non-AC 4 & 6 Seaters",

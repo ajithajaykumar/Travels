@@ -15,6 +15,7 @@ const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ defau
 const VerifyEmailPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.VerifyEmailPage })));
 const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
 const ResetPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ResetPasswordPage })));
+const AdminRoutes = lazy(() => import('./AdminApp').then((m) => ({ default: m.AdminRoutes })));
 
 function PageTransition({ children }: { children: React.ReactNode }) {
   return (
@@ -63,9 +64,17 @@ export default function App() {
       <BrowserRouter>
         <AuthProvider>
           <SiteDataProvider>
-            <SmoothScroll />
-            <Navbar />
-            <AnimatedRoutes />
+            <Routes>
+              <Route
+                path="/admin/*"
+                element={
+                  <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+                    <AdminRoutes />
+                  </Suspense>
+                }
+              />
+              <Route path="*" element={<><SmoothScroll /><Navbar /><AnimatedRoutes /></>} />
+            </Routes>
           </SiteDataProvider>
         </AuthProvider>
       </BrowserRouter>

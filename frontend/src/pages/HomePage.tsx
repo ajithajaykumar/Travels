@@ -11,7 +11,40 @@ import './home.css';
 
 const defaultHeadline = 'KGR Travels — AC & Non-AC Rides';
 const defaultBookingIntro = 'Explore the journey with comfort, safety and affordable fares.';
-const featuredRoutes = ['Chennai', 'Madurai', 'Rameswaram', 'Coimbatore'];
+const featuredRoutes = [
+  {
+    city: 'Chennai',
+    title: 'Trichy → Chennai',
+    description: 'Travel from Trichy to Chennai for work or a family visit.',
+    distance: '331 km',
+    duration: '5 hr 30 min',
+    price: 4711,
+  },
+  {
+    city: 'Madurai',
+    title: 'Trichy → Madurai',
+    description: 'Visit Madurai for a trip to Meenakshi Amman Temple.',
+    distance: '128 km',
+    duration: '2 hr',
+    price: 2367,
+  },
+  {
+    city: 'Rameswaram',
+    title: 'Trichy → Rameswaram',
+    description: 'Cross Pamban Bridge on the way to Ramanathaswamy Temple.',
+    distance: '235 km',
+    duration: '4 hr',
+    price: 4500,
+  },
+  {
+    city: 'Coimbatore',
+    title: 'Trichy → Coimbatore',
+    description: 'Book a ride to Coimbatore for business or a family visit.',
+    distance: '216 km',
+    duration: '4 hr 30 min',
+    price: 4441,
+  },
+];
 const oldBookingIntros = [
   'Request a 4-seater or 6-seater cab online and KGR Travels will confirm your trip.',
   'Comfortable 4-seater & 6-seater cabs with verified drivers, upfront ₹ fares, and instant online booking.',
@@ -81,34 +114,13 @@ export function HomePage() {
         prefill={bookingPrefill}
       />
 
-      <section id="destinations" className="home-discover" aria-labelledby="popular-routes-title">
-        <ul className="home-benefits" aria-label="Why ride with KGR Travels">
+      <section id="destinations" className="home-discover" aria-label="Why ride with KGR Travels">
+        <ul className="home-benefits">
           <li><Car aria-hidden="true" /><span>Well-Maintained<br className="hidden sm:block" /> Vehicles</span></li>
           <li><Users aria-hidden="true" /><span>Professional Drivers</span></li>
           <li><IndianRupee aria-hidden="true" /><span>Transparent Pricing</span></li>
           <li><Headset aria-hidden="true" /><span>24/7 Customer Support</span></li>
         </ul>
-        <div className="home-route-preview">
-          <div className="home-route-heading">
-            <div>
-              <h2 id="popular-routes-title">Popular Routes</h2>
-              <p>Book your ride to popular destinations</p>
-            </div>
-            <a href="#all-routes" className="home-view-routes">View All Routes <ArrowRight aria-hidden="true" /></a>
-          </div>
-          <div className="home-route-grid">
-            {featuredRoutes.map((city, index) => (
-              <button key={city} type="button" onClick={() => jumpToBooking({ destinationName: city })} className="home-route-card">
-                <span className={`home-route-photo home-route-photo-${index + 1}`} aria-hidden="true" />
-                <span className="home-route-caption">
-                  <MapPin aria-hidden="true" className="home-route-pin" />
-                  <span>Trichy to {city}</span>
-                  <span className="home-route-arrow"><ArrowRight aria-hidden="true" /></span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
       </section>
 
       {/* 3. Indian Cab Fleet & Tariff Cards */}
@@ -170,11 +182,11 @@ export function HomePage() {
                     </div>
                   </div>
 
-                  <div className="flex flex-1 flex-col justify-between p-5 space-y-4">
+                  <div className="flex flex-1 flex-col justify-between p-6 space-y-5">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h3 className="text-lg sm:text-xl font-bold text-[#0b285e] truncate">{vehicle.name}</h3>
-                        <p className="mt-1 text-xs text-[#455881] line-clamp-2 min-h-[2rem]">{vehicle.tagline}</p>
+                        <p className="mt-1.5 text-xs leading-relaxed text-[#455881] line-clamp-2 min-h-[2.35rem]">{vehicle.tagline}</p>
                       </div>
                       <div className="text-right shrink-0">
                         <span className="block text-[11px] font-medium text-[#5c6f98]">Outstation</span>
@@ -185,19 +197,19 @@ export function HomePage() {
                       </div>
                     </div>
 
-                    <div className="space-y-3 mt-auto">
-                      <div className="grid grid-cols-2 gap-2 rounded-xl bg-[#f4f7fe] border border-[#e6edfc] p-3 text-xs text-[#2b4578]">
+                    <div className="space-y-4 mt-auto">
+                      <div className="grid grid-cols-2 gap-2.5 rounded-xl bg-[#f4f7fe] border border-[#e6edfc] p-3.5 text-xs text-[#2b4578]">
                         <div>
                           <span className="block text-[#5c6f98]">Full Day</span>
-                          <span className="font-bold text-[#0b285e]">{formatMoney(vehicle.daily_rate, currency)}</span>
+                          <span className="mt-0.5 block font-bold text-[#0b285e]">{formatMoney(vehicle.daily_rate, currency)}</span>
                         </div>
                         <div>
                           <span className="block text-[#5c6f98]">Local Hourly</span>
-                          <span className="font-bold text-[#0b285e]">{formatMoney(vehicle.hourly_rate, currency)}</span>
+                          <span className="mt-0.5 block font-bold text-[#0b285e]">{formatMoney(vehicle.hourly_rate, currency)}</span>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <div className="flex items-center gap-3 text-xs font-medium text-[#455881]">
                           <span className="inline-flex items-center gap-1">
                             <Users className="h-3.5 w-3.5 text-[#1949e6]" /> {vehicle.passenger_capacity} Seats
@@ -234,106 +246,79 @@ export function HomePage() {
       </section>
 
       {/* 4. Popular Indian Outstation Routes */}
-      <section id="all-routes" className="home-section-soft scroll-mt-24 py-16 sm:py-20 safe-px">
+      <section id="all-routes" className="home-section-soft scroll-mt-24 py-16 sm:py-20 safe-px" aria-labelledby="all-routes-title">
         <div className="mx-auto max-w-7xl">
-          <div className="mb-10">
+          <div className="mb-8">
             <span className="home-accent-bar" aria-hidden="true" />
             <span className="text-xs font-bold uppercase tracking-wider text-[#1949e6]">Popular Highway Routes</span>
-            <h2 className="mt-1 text-2xl sm:text-4xl font-extrabold tracking-tight text-[#0b285e]">Top Outstation Routes from Trichy</h2>
+            <h2 id="all-routes-title" className="mt-1 text-2xl sm:text-4xl font-extrabold tracking-tight text-[#0b285e]">Top Outstation Routes from Trichy</h2>
           </div>
 
-          <div className="grid gap-6 lg:grid-cols-3">
-            {destinations.map((dest, idx) => (
-              <motion.article
-                key={dest.id}
-                initial={{ opacity: 0, y: 18 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.15 }}
-                transition={{ duration: 0.45, delay: idx * 0.08 }}
-                className="group overflow-hidden rounded-2xl border border-[#d8e2f6] bg-white shadow-[0_8px_24px_rgba(18,58,130,0.07)] flex flex-col"
-              >
-                <div className="relative aspect-[16/10] overflow-hidden bg-[#eaf0ff]">
-                  <img
-                    src={dest.image_url}
-                    alt={dest.name}
-                    loading="lazy"
-                    className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
-                  />
-                  <span className="absolute left-3.5 top-3.5 rounded-lg bg-white/95 px-3 py-1 text-xs font-semibold text-[#0b285e] shadow-sm">
-                    {dest.region}
-                  </span>
-                </div>
+          <div className="home-route-preview home-route-preview-inline">
+            <div className="home-route-heading">
+              <div>
+                <h3 id="popular-routes-title">Popular Routes</h3>
+                <p>Book your ride to popular destinations</p>
+              </div>
+            </div>
+            <div className="home-route-grid items-stretch">
+              {featuredRoutes.map((route, index) => (
+                <div key={route.city} className="flex flex-col gap-3">
+                  <button
+                    type="button"
+                    onClick={() => jumpToBooking({ destinationName: route.city })}
+                    className="home-route-card"
+                  >
+                    <span className={`home-route-photo home-route-photo-${index + 1}`} aria-hidden="true" />
+                    <span className="home-route-caption">
+                      <MapPin aria-hidden="true" className="home-route-pin" />
+                      <span>Trichy to {route.city}</span>
+                      <span className="home-route-arrow"><ArrowRight aria-hidden="true" /></span>
+                    </span>
+                  </button>
 
-                <div className="p-5 sm:p-6 flex flex-1 flex-col justify-between space-y-4">
-                  <div className="space-y-2">
-                    <h3 className="text-xl font-bold text-[#0b285e]">{dest.name}</h3>
-                    <p className="text-sm text-[#455881]">{dest.summary}</p>
-                    <div className="flex flex-wrap items-center gap-4 pt-2 text-xs font-medium text-[#455881]">
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="h-3.5 w-3.5 text-[#ff7a14]" /> {dest.distance_km} km
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <Clock className="h-3.5 w-3.5 text-[#1949e6]" /> {dest.estimated_duration}
-                      </span>
+                  <div className="flex flex-1 flex-col justify-between rounded-2xl border border-[#d8e2f6] bg-white p-5 shadow-[0_8px_24px_rgba(18,58,130,0.06)]">
+                    <div className="space-y-2.5">
+                      <h4 className="text-base font-bold text-[#0b285e]">{route.title}</h4>
+                      <p className="text-xs leading-relaxed text-[#455881] min-h-[2.25rem]">{route.description}</p>
+                      <div className="flex flex-wrap items-center gap-3.5 pt-1 text-xs font-medium text-[#455881]">
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-[#ff7a14]" aria-hidden="true" /> {route.distance}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5 text-[#1949e6]" aria-hidden="true" /> {route.duration}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-[#e8eefc] pt-4">
+                      <div>
+                        <span className="block text-[11px] text-[#5c6f98]">From</span>
+                        <span className="text-lg font-extrabold text-[#1949e6]">
+                          {formatMoney(route.price, currency)}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => jumpToBooking({ destinationName: route.city })}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#ff6a04] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#e85b05]"
+                      >
+                        Book Route <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center justify-between border-t border-[#e8eefc] pt-4">
-                    <div>
-                      <span className="block text-[11px] text-[#5c6f98]">Starts from</span>
-                      <span className="text-lg font-bold text-[#1949e6]">
-                        {formatMoney(dest.starting_price, currency)}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => jumpToBooking({ destination: dest })}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#ff6a04] px-4 py-2 text-xs font-semibold text-white hover:bg-[#e85b05]"
-                    >
-                      Book Route <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
                 </div>
-              </motion.article>
-            ))}
+              ))}
+            </div>
+            <p className="mt-6 text-center text-xs text-[#5c6f98]">
+              Approximate distance and travel time. Indicative one-way base fares, before taxes and fees.
+            </p>
           </div>
         </div>
       </section>
 
-      {/* 5. Services & Travel Experiences */}
-      <section id="experiences" className="home-section-ice py-16 sm:py-20 safe-px">
-        <div className="mx-auto max-w-7xl">
-          <div className="mb-10">
-            <span className="home-accent-bar" aria-hidden="true" />
-            <span className="text-xs font-bold uppercase tracking-wider text-[#1949e6]">Why Choose Us</span>
-            <h2 className="mt-1 text-2xl sm:text-4xl font-extrabold tracking-tight text-[#0b285e]">Built for Trichy &amp; Tamil Nadu Travel</h2>
-          </div>
-
-          <div className="grid gap-6 md:grid-cols-3">
-            {(content?.experiences || []).map((exp, idx) => (
-              <motion.div
-                key={exp.title}
-                initial={{ opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.2 }}
-                transition={{ duration: 0.45, delay: idx * 0.08 }}
-                className="flex flex-col overflow-hidden rounded-2xl border border-[#d8e2f6] bg-white shadow-[0_8px_24px_rgba(18,58,130,0.06)]"
-              >
-                <div className="aspect-[16/10] overflow-hidden shrink-0">
-                  <img src={exp.image} alt={exp.title} loading="lazy" className="h-full w-full object-cover" />
-                </div>
-                <div className="flex-1 p-5 space-y-1.5">
-                  <h3 className="text-lg font-bold text-[#0b285e]">{exp.title}</h3>
-                  <p className="text-sm text-[#455881]">{exp.subtitle}</p>
-                </div>
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* 6. Customer Reviews */}
-      <section className="home-section-soft py-16 sm:py-20 safe-px">
+      {/* 5. Customer Reviews */}
+      <section className="home-section-ice py-16 sm:py-20 safe-px">
         <div className="mx-auto max-w-7xl">
           <div className="mb-10">
             <span className="home-accent-bar" aria-hidden="true" />
@@ -349,9 +334,9 @@ export function HomePage() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ duration: 0.45, delay: idx * 0.06 }}
-                className="flex flex-col justify-between rounded-2xl border border-[#d8e2f6] bg-white p-6 shadow-[0_8px_24px_rgba(18,58,130,0.07)] space-y-4"
+                className="flex flex-col justify-between rounded-2xl border border-[#d8e2f6] bg-white p-6 sm:p-7 shadow-[0_8px_24px_rgba(18,58,130,0.07)] space-y-5"
               >
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   <div className="flex gap-1 text-amber-500">
                     {Array.from({ length: rev.rating }).map((_, i) => (
                       <Star key={i} className="h-4 w-4 fill-amber-500" />
@@ -360,7 +345,7 @@ export function HomePage() {
                   <p className="text-sm font-semibold text-[#0b285e]">{rev.title}</p>
                   <p className="text-sm leading-relaxed text-[#455881]">“{rev.comment}”</p>
                 </div>
-                <footer className="border-t border-[#e8eefc] pt-3">
+                <footer className="border-t border-[#e8eefc] pt-4">
                   <p className="text-sm font-bold text-[#0b285e]">{rev.author_name}</p>
                   <p className="text-xs text-[#5c6f98]">{rev.author_title}</p>
                 </footer>
