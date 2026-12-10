@@ -9,22 +9,18 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  FileText,
-  Globe,
   IndianRupee,
+  LogOut,
   MapPin,
   Menu,
   Pencil,
-  Phone,
   Plus,
   RefreshCw,
   Search,
   Settings,
-  ShieldAlert,
   ShieldCheck,
   Snowflake,
   Sparkles,
-  Star,
   Trash2,
   Upload,
   UserCheck,
@@ -67,54 +63,80 @@ type AdminModule =
   | 'admins'
   | 'settings';
 
-interface NavGroup {
-  title: string;
-  items: Array<{
-    id: AdminModule;
-    label: string;
-    subtitle: string;
-    icon: React.ComponentType<{ className?: string }>;
-  }>;
+interface NavModule {
+  id: AdminModule;
+  label: string;
 }
 
-const NAV_GROUPS: NavGroup[] = [
+interface NavSection {
+  id: string;
+  label: string;
+  subtitle: string;
+  icon: React.ComponentType<{ className?: string }>;
+  modules: NavModule[];
+}
+
+// Five consolidated sections. Each is one sidebar entry; sections with more than
+// one module render sub-tabs. No panels or data-fetching change — only the nav.
+const NAV_SECTIONS: NavSection[] = [
   {
-    title: 'Operations',
-    items: [
-      { id: 'analytics', label: 'Command Center', subtitle: 'Live KPIs, revenue & trip activity', icon: BarChart3 },
-      { id: 'bookings', label: 'Bookings', subtitle: 'Manage, edit & assign cabs', icon: CalendarCheck },
-      { id: 'notifications', label: 'Alerts', subtitle: 'System & trip notifications', icon: Bell },
+    id: 'dashboard',
+    label: 'Dashboard',
+    subtitle: 'Live KPIs, revenue & trip activity',
+    icon: BarChart3,
+    modules: [
+      { id: 'analytics', label: 'Overview' },
+      { id: 'notifications', label: 'Alerts' },
     ],
   },
   {
-    title: 'Fleet & Pricing',
-    items: [
-      { id: 'vehicles', label: 'Cars & Per-Km', subtitle: 'Add cars & update ₹/km rates', icon: Car },
-      { id: 'drivers', label: 'Drivers', subtitle: 'Manage active chauffeurs', icon: UserCheck },
-      { id: 'destinations', label: 'Routes & Distance', subtitle: 'Update km distances & fares', icon: Compass },
-      { id: 'pricing', label: 'Pricing Rules', subtitle: 'Multipliers & night surcharges', icon: IndianRupee },
+    id: 'bookings',
+    label: 'Bookings',
+    subtitle: 'Requests, pickups, fares, car & driver assignment',
+    icon: CalendarCheck,
+    modules: [
+      { id: 'bookings', label: 'Bookings' },
+      { id: 'customers', label: 'Customers' },
     ],
   },
   {
-    title: 'Customers & Brand',
-    items: [
-      { id: 'customers', label: 'Customers', subtitle: 'Accounts, status & removal', icon: Users },
-      { id: 'reviews', label: 'Reviews', subtitle: 'Publish or remove testimonials', icon: Star },
-      { id: 'contact', label: 'Contact & Locations', subtitle: 'Branches, phone, WhatsApp & social', icon: Phone },
-      { id: 'content', label: 'Site Content', subtitle: 'Hero headlines & copy', icon: Globe },
+    id: 'fleet',
+    label: 'Cars & Drivers',
+    subtitle: 'Manage the fleet & who is available for a trip',
+    icon: Car,
+    modules: [
+      { id: 'vehicles', label: 'Cars & Per-Km' },
+      { id: 'drivers', label: 'Drivers' },
     ],
   },
   {
-    title: 'System',
-    items: [
-      { id: 'audit', label: 'Audit Logs', subtitle: 'Immutable security & change trail', icon: FileText },
-      { id: 'admins', label: 'Admin Accounts', subtitle: 'Manage staff & roles', icon: ShieldAlert },
-      { id: 'settings', label: 'Settings', subtitle: 'Currency & cancellation policy', icon: Settings },
+    id: 'routes',
+    label: 'Routes & Fares',
+    subtitle: 'Popular routes, distances & rates in one place',
+    icon: Compass,
+    modules: [
+      { id: 'destinations', label: 'Routes & Distance' },
+      { id: 'pricing', label: 'Fares & Rules' },
+    ],
+  },
+  {
+    id: 'settings',
+    label: 'Settings',
+    subtitle: 'Contact, website content & owner-only tools',
+    icon: Settings,
+    modules: [
+      { id: 'contact', label: 'Contact & Locations' },
+      { id: 'content', label: 'Website Content' },
+      { id: 'reviews', label: 'Reviews' },
+      { id: 'admins', label: 'Staff Accounts' },
+      { id: 'audit', label: 'Audit Logs' },
     ],
   },
 ];
 
-const ALL_MODULES = NAV_GROUPS.flatMap((g) => g.items);
+const FLAT_MODULES = NAV_SECTIONS.flatMap((s) =>
+  s.modules.map((m) => ({ id: m.id, label: m.label, sectionId: s.id, sectionLabel: s.label, subtitle: s.subtitle }))
+);
 
 const STATUS_COLORS: Record<string, string> = {
   pending: 'bg-amber-500',
@@ -127,7 +149,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function AdminDashboard() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const { reload: reloadSite } = useSiteData();
   const [active, setActive] = useState<AdminModule>('analytics');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -301,7 +323,9 @@ export default function AdminDashboard() {
     }
   };
 
-  const activeMeta = ALL_MODULES.find((m) => m.id === active) || ALL_MODULES[0];
+  const activeEntry = FLAT_MODULES.find((m) => m.id === active) || FLAT_MODULES[0];
+  const currentSection = NAV_SECTIONS.find((s) => s.id === activeEntry.sectionId) || NAV_SECTIONS[0];
+  const activeMeta = { label: activeEntry.sectionLabel, subtitle: activeEntry.subtitle };
   const q = searchQuery.trim().toLowerCase();
 
   const filteredBookings = useMemo(() => {
@@ -364,47 +388,43 @@ export default function AdminDashboard() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.title} className="space-y-1">
-              <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                {group.title}
-              </p>
-              {group.items.map(({ id, label, icon: Icon }) => {
-                const isActive = active === id;
-                return (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => {
-                      setMsg(null);
-                      setSearchQuery('');
-                      setActive(id);
-                    }}
-                    className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all ${
-                      isActive
-                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25'
-                        : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5 truncate">
-                      <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
-                      <span className="truncate">{label}</span>
+          <div className="space-y-1">
+            {NAV_SECTIONS.map((section) => {
+              const Icon = section.icon;
+              const isActive = section.modules.some((m) => m.id === active);
+              return (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => {
+                    setMsg(null);
+                    setSearchQuery('');
+                    setActive(section.modules[0].id);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-all ${
+                    isActive
+                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25'
+                      : 'text-slate-400 hover:bg-slate-900 hover:text-slate-100'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 truncate">
+                    <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-white' : 'text-slate-500'}`} />
+                    <span className="truncate">{section.label}</span>
+                  </span>
+                  {section.id === 'bookings' && pendingCount > 0 && (
+                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                      {pendingCount}
                     </span>
-                    {id === 'bookings' && pendingCount > 0 && (
-                      <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
-                        {pendingCount}
-                      </span>
-                    )}
-                    {id === 'notifications' && unreadCount > 0 && (
-                      <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-300">
-                        {unreadCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          ))}
+                  )}
+                  {section.id === 'dashboard' && unreadCount > 0 && (
+                    <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-300">
+                      {unreadCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         <div className="border-t border-slate-800/80 p-4">
@@ -441,33 +461,32 @@ export default function AdminDashboard() {
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-              {NAV_GROUPS.map((group) => (
-                <div key={group.title} className="space-y-1">
-                  <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">
-                    {group.title}
-                  </p>
-                  {group.items.map(({ id, label, icon: Icon }) => (
+              <div className="space-y-1">
+                {NAV_SECTIONS.map((section) => {
+                  const Icon = section.icon;
+                  const isActive = section.modules.some((m) => m.id === active);
+                  return (
                     <button
-                      key={id}
+                      key={section.id}
                       type="button"
                       onClick={() => {
                         setMsg(null);
                         setSearchQuery('');
-                        setActive(id);
+                        setActive(section.modules[0].id);
                         setSidebarOpen(false);
                       }}
-                      className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
-                        active === id
+                      className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-semibold ${
+                        isActive
                           ? 'bg-blue-600 text-white'
                           : 'text-slate-400 hover:bg-slate-900 hover:text-white'
                       }`}
                     >
                       <Icon className="h-4 w-4 shrink-0" />
-                      <span>{label}</span>
+                      <span>{section.label}</span>
                     </button>
-                  ))}
-                </div>
-              ))}
+                  );
+                })}
+              </div>
             </nav>
           </aside>
         </div>
@@ -525,6 +544,23 @@ export default function AdminDashboard() {
               >
                 <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin text-blue-600' : ''}`} />
               </button>
+
+              {user && (
+                <span className="hidden lg:block max-w-[140px] truncate text-xs font-semibold text-slate-600" title={user.email}>
+                  {user.full_name}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => logout()}
+                aria-label="Sign out"
+                title="Sign out"
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 transition"
+              >
+                <LogOut className="h-4 w-4" />
+                <span className="hidden sm:inline">Sign out</span>
+              </button>
             </div>
           </div>
         </header>
@@ -556,6 +592,39 @@ export default function AdminDashboard() {
                 <X className="h-4 w-4" />
               </button>
             </motion.div>
+          )}
+
+          {/* Sub-tabs for sections that merge more than one area */}
+          {currentSection.modules.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-sm">
+              {currentSection.modules.map((m) => {
+                const on = active === m.id;
+                const ownerOnly = m.id === 'admins' || m.id === 'audit';
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setMsg(null);
+                      setSearchQuery('');
+                      setActive(m.id);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
+                      on ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    {m.label}
+                    {m.id === 'bookings' && pendingCount > 0 ? ` (${pendingCount})` : ''}
+                    {m.id === 'notifications' && unreadCount > 0 ? ` (${unreadCount})` : ''}
+                    {ownerOnly && (
+                      <span className={`rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${on ? 'bg-white/20 text-white' : 'bg-amber-100 text-amber-700'}`}>
+                        Owner
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           )}
 
           {/* 1. ANALYTICS COMMAND CENTER */}
@@ -1956,7 +2025,7 @@ export default function AdminDashboard() {
               >
                 <input required type="email" placeholder="Admin Email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <input required placeholder="Full Name" value={newAdmin.full_name} onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
-                <input required type="password" placeholder="Strong Password (10+ chars)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
+                <input required type="password" placeholder="Strong Password (8+ chars)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <select value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="admin">Admin</option>
                   <option value="super_admin">Super Admin</option>
