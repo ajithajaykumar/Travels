@@ -12,7 +12,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    APP_NAME: str = "Aurelia Motorcade"
+    APP_NAME: str = "KGR Travels"
     ENVIRONMENT: str = "development"
     DEBUG: bool = False
 
@@ -50,7 +50,7 @@ class Settings(BaseSettings):
     SMTP_PORT: int = 587
     SMTP_USER: str = ""
     SMTP_PASSWORD: str = ""
-    SMTP_FROM_EMAIL: str = "concierge@aurelia-motorcade.example"
+    SMTP_FROM_EMAIL: str = "concierge@kgrtravels.example"
     SMTP_USE_TLS: bool = True
 
     FRONTEND_URL: str = "http://localhost:5173"
@@ -59,7 +59,7 @@ class Settings(BaseSettings):
 
     BOOTSTRAP_ADMIN_EMAIL: str = ""
     BOOTSTRAP_ADMIN_PASSWORD: str = ""
-    BOOTSTRAP_ADMIN_NAME: str = "Aurelia Director"
+    BOOTSTRAP_ADMIN_NAME: str = "KGR Travels Admin"
 
     @field_validator("CORS_ORIGINS")
     @classmethod

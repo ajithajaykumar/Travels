@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Full-stack luxury chauffeur / car-rental booking platform. One FastAPI backend serves three surfaces: a public marketing + booking site, a customer portal, and an MFA-protected admin operations console.
 
-> **Naming:** the backend, README, and docs brand this as "Aurelia Motorcade" (`APP_NAME`, DB roles `aurelia_*`, cookie prefix `aurelia_`), but the frontend UI strings say "KGR Travels". Both names refer to the same product; don't treat the mismatch as a bug to fix unless asked.
+> **Naming:** the product is **KGR Travels** everywhere user-facing (`APP_NAME`, README, docs, UI). Internal identifiers still use the legacy `aurelia_` prefix — DB roles (`aurelia_owner`, `aurelia_app`), the database (`aurelia_db`), cookie names (`aurelia_access`, `aurelia_refresh`, `aurelia_csrf`, …), the API service string (`aurelia-api`), loggers (`aurelia.*`), and Docker container/volume names. These are not brand text; leave them unless a rename is explicitly requested (it touches the live DB roles, active session cookies, `docker-compose.yml`, `scripts/`, and `frontend/src/lib/api.ts` together).
 
 ## Repository layout
 

@@ -1,4 +1,4 @@
-# Aurelia Motorcade — Security Architecture & Verification Report
+# KGR Travels — Security Architecture & Verification Report
 
 > Security is implemented in defense-in-depth layers aligned with OWASP Top 10 and OWASP ASVS. No software system is 100% unhackable; residual operational risks and ongoing controls are documented below.
 
