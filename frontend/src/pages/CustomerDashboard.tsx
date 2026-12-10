@@ -403,7 +403,7 @@ export default function CustomerDashboard() {
                 required
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
-                placeholder="New strong password (10+ chars)"
+                placeholder="New strong password (8+ chars)"
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
               />
               <button

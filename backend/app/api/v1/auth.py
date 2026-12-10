@@ -311,8 +311,10 @@ async def login(
     user.failed_login_attempts = 0
     user.locked_until = None
 
-    # Administrators MUST pass MFA before receiving an admin session
-    if user.role in {"admin", "super_admin"}:
+    # Administrators MUST pass MFA before receiving an admin session,
+    # unless MFA has been disabled via ADMIN_MFA_REQUIRED (then they log in
+    # with email + password only, and receive an mfa_verified session below).
+    if user.role in {"admin", "super_admin"} and settings.ADMIN_MFA_REQUIRED:
         if not user.mfa_enabled or not user.mfa_secret_encrypted:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -347,7 +349,9 @@ async def login(
         return AuthResponse(user=None, mfa_required=True, message="MFA verification required.")
 
     user.last_login_at = now
-    csrf = await _issue_session(db=db, response=response, request=request, user=user, mfa_verified=False)
+    # Admins only reach this point when MFA is disabled; grant them a verified session.
+    is_admin = user.role in {"admin", "super_admin"}
+    csrf = await _issue_session(db=db, response=response, request=request, user=user, mfa_verified=is_admin)
     await log_audit(
         db,
         action="LOGIN_SUCCESS",

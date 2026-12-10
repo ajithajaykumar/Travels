@@ -185,7 +185,7 @@ export function RegisterPage() {
             </div>
             <div>
               <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Password (10+ chars, upper, lower, digit, symbol)
+                Password (8+ chars, upper, lower, digit, symbol)
               </label>
               <input
                 type="password"
@@ -343,7 +343,7 @@ export function ResetPasswordPage() {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="New strong password (10+ chars)"
+              placeholder="New strong password (8+ chars)"
               className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
             <button

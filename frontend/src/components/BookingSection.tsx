@@ -770,7 +770,7 @@ export function BookingSection({
                   required
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
-                  placeholder={authTab === 'login' ? 'Password' : 'Password (10+ chars, Aa1!)'}
+                  placeholder={authTab === 'login' ? 'Password' : 'Password (8+ chars, Aa1!)'}
                   className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
 
