@@ -27,7 +27,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
@@ -161,6 +161,10 @@ export default function AdminDashboard() {
   const [analytics, setAnalytics] = useState<Record<string, unknown> | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [bookingStatusFilter, setBookingStatusFilter] = useState('');
+  const [bookingSearch, setBookingSearch] = useState('');
+  const [bookingDate, setBookingDate] = useState('');
+  const [bookingFilters, setBookingFilters] = useState({ search: '', travelDate: '' });
+  const latestLoad = useRef(0);
   const [customers, setCustomers] = useState<User[]>([]);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
@@ -234,6 +238,7 @@ export default function AdminDashboard() {
 
   const loadModule = useCallback(
     async (mod: AdminModule) => {
+      const loadId = ++latestLoad.current;
       setErr(null);
       setRefreshing(true);
       try {
@@ -243,16 +248,21 @@ export default function AdminDashboard() {
             apiRequest<{ items: Booking[] }>('/admin/bookings?page_size=6'),
             apiRequest<NotificationItem[]>('/admin/notifications'),
           ]);
+          if (loadId !== latestLoad.current) return;
           setAnalytics(aRes);
           setBookings(bRes.items);
           setNotifications(nRes);
         } else if (mod === 'bookings') {
-          const q = bookingStatusFilter ? `?status=${encodeURIComponent(bookingStatusFilter)}` : '';
+          const params = new URLSearchParams();
+          if (bookingStatusFilter) params.set('status', bookingStatusFilter);
+          if (bookingFilters.search) params.set('search', bookingFilters.search);
+          if (bookingFilters.travelDate) params.set('travel_date', bookingFilters.travelDate);
           const [bRes, dRes, vRes] = await Promise.all([
-            apiRequest<{ items: Booking[] }>(`/admin/bookings${q}`),
+            apiRequest<{ items: Booking[] }>(`/admin/bookings?${params}`),
             apiRequest<Driver[]>('/admin/drivers'),
             apiRequest<Vehicle[]>('/admin/vehicles'),
           ]);
+          if (loadId !== latestLoad.current) return;
           setBookings(bRes.items);
           setDrivers(dRes);
           setVehicles(vRes);
@@ -284,12 +294,12 @@ export default function AdminDashboard() {
           setSysSettings(await apiRequest('/admin/settings'));
         }
       } catch (e) {
-        handleApiError(e);
+        if (loadId === latestLoad.current) handleApiError(e);
       } finally {
-        setRefreshing(false);
+        if (loadId === latestLoad.current) setRefreshing(false);
       }
     },
-    [bookingStatusFilter]
+    [bookingStatusFilter, bookingFilters]
   );
 
   useEffect(() => {
@@ -327,19 +337,6 @@ export default function AdminDashboard() {
   const currentSection = NAV_SECTIONS.find((s) => s.id === activeEntry.sectionId) || NAV_SECTIONS[0];
   const activeMeta = { label: activeEntry.sectionLabel, subtitle: activeEntry.subtitle };
   const q = searchQuery.trim().toLowerCase();
-
-  const filteredBookings = useMemo(() => {
-    if (!q) return bookings;
-    return bookings.filter(
-      (b) =>
-        b.booking_reference.toLowerCase().includes(q) ||
-        b.customer_name.toLowerCase().includes(q) ||
-        b.customer_email.toLowerCase().includes(q) ||
-        b.pickup_location.toLowerCase().includes(q) ||
-        b.destination_text.toLowerCase().includes(q) ||
-        (b.vehicle?.name || '').toLowerCase().includes(q)
-    );
-  }, [bookings, q]);
 
   const filteredVehicles = useMemo(() => {
     if (!q) return vehicles;
@@ -513,7 +510,7 @@ export default function AdminDashboard() {
             </div>
 
             <div className="flex items-center gap-2.5">
-              <div className="relative hidden md:block w-64">
+              {active !== 'bookings' && <div className="relative hidden md:block w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <input
                   type="search"
@@ -522,7 +519,7 @@ export default function AdminDashboard() {
                   placeholder="Quick search..."
                   className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/80 pl-9 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/15"
                 />
-              </div>
+              </div>}
 
               <button
                 type="button"
@@ -855,6 +852,28 @@ export default function AdminDashboard() {
           {/* 2. BOOKINGS MANAGEMENT */}
           {active === 'bookings' && (
             <div className="space-y-4">
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                setBookingFilters({ search: bookingSearch.trim(), travelDate: bookingDate });
+              }} className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4">
+                <label className="min-w-48 flex-1 text-sm font-semibold text-slate-700">
+                  Search bookings
+                  <input type="search" value={bookingSearch} onChange={(event) => setBookingSearch(event.target.value)} placeholder="Mobile, reference, name or email" maxLength={255} className="mt-1 h-10 w-full rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900" />
+                </label>
+                <label className="text-sm font-semibold text-slate-700">
+                  Pickup date
+                  <input type="date" value={bookingDate} onChange={(event) => setBookingDate(event.target.value)} className="mt-1 block h-10 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900" />
+                </label>
+                <div className="flex gap-2">
+                  <button type="submit" className="h-10 rounded-xl bg-blue-700 px-4 text-sm font-semibold text-white hover:bg-blue-800">Search</button>
+                  <button type="button" onClick={() => {
+                    setBookingSearch('');
+                    setBookingDate('');
+                    setBookingStatusFilter('');
+                    setBookingFilters({ search: '', travelDate: '' });
+                  }} className="h-10 rounded-xl border border-slate-300 px-4 text-sm font-semibold text-slate-700 hover:bg-slate-50">Clear filters</button>
+                </div>
+              </form>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-1.5">
                   {['', 'pending', 'confirmed', 'assigned', 'in_progress', 'completed', 'cancelled', 'rejected'].map(
@@ -876,13 +895,15 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              {filteredBookings.length === 0 ? (
+              {refreshing ? (
+                <p role="status" className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-600">Finding bookings…</p>
+              ) : bookings.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
                   No matching bookings found.
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {filteredBookings.map((b) => (
+                  {bookings.map((b) => (
                     <div
                       key={b.id}
                       className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:shadow-md space-y-4"
@@ -953,7 +974,7 @@ export default function AdminDashboard() {
                                 customer_phone: b.customer_phone,
                                 customer_email: b.customer_email,
                                 requirements: b.requirements || '',
-                                quoted_price: b.quoted_price,
+                                quoted_price: b.quoted_price ?? '',
                                 status: b.status,
                                 note: '',
                               });
@@ -2025,7 +2046,7 @@ export default function AdminDashboard() {
               >
                 <input required type="email" placeholder="Admin Email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <input required placeholder="Full Name" value={newAdmin.full_name} onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
-                <input required type="password" placeholder="Strong Password (8+ chars)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
+                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password" aria-label="Password" placeholder="Password (8+ chars, uppercase, symbol)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <select value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="admin">Admin</option>
                   <option value="super_admin">Super Admin</option>
@@ -2151,7 +2172,7 @@ export default function AdminDashboard() {
                       customer_phone: bookingForm.customer_phone,
                       customer_email: bookingForm.customer_email,
                       requirements: bookingForm.requirements || null,
-                      quoted_price: String(bookingForm.quoted_price),
+                      quoted_price: String(bookingForm.quoted_price ?? '').trim() || null,
                       status: bookingForm.status,
                       note: bookingForm.note || null,
                     }),
@@ -2235,7 +2256,7 @@ export default function AdminDashboard() {
               </div>
               <div>
                 <label className="mb-1 block font-semibold text-slate-600">Quoted Price (₹)</label>
-                <input required value={String(bookingForm.quoted_price || '')} onChange={(e) => setBookingForm({ ...bookingForm, quoted_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
+                <input placeholder="Fare to be confirmed" value={String(bookingForm.quoted_price ?? '')} onChange={(e) => setBookingForm({ ...bookingForm, quoted_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
               </div>
               <div className="sm:col-span-2">
                 <label className="mb-1 block font-semibold text-slate-600">Cabin / Special Requirements</label>

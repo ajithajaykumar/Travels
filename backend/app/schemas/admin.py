@@ -6,7 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from app.schemas.auth import StrictSchema, validate_password_strength
+from app.schemas.auth import MIN_PASSWORD_LENGTH, StrictSchema, validate_password_strength
 
 
 class AdminBookingStatusRequest(StrictSchema):
@@ -143,7 +143,7 @@ class AdminCreateRequest(StrictSchema):
     email: EmailStr
     full_name: str = Field(min_length=2, max_length=120)
     phone: Optional[str] = Field(default=None, max_length=32)
-    password: str = Field(min_length=10, max_length=128)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=128)
     role: Literal["admin", "super_admin"] = "admin"
 
     @field_validator("password")

@@ -4,11 +4,14 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { ApiError, apiRequest } from '../lib/api';
+import { bookingHistoryRegisterPath, bookingHistorySignInPath } from '../lib/bookingHistory';
 import type { User } from '../types';
 
 export function LoginPage() {
   const { setUser } = useAuth();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const fromBookingHistory = params.get('from') === 'booking-history';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +32,11 @@ export function LoginPage() {
       }
       if (res.user) {
         setUser(res.user);
-        navigate('/dashboard');
+        if (res.user.role === 'admin' || res.user.role === 'super_admin') {
+          navigate('/admin', { replace: true });
+          return;
+        }
+        navigate(fromBookingHistory ? '/booking-history' : '/dashboard', { replace: fromBookingHistory });
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Unable to sign in.');
@@ -48,14 +55,18 @@ export function LoginPage() {
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Customer Portal</p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900">Sign In to Your Account</h1>
+          {fromBookingHistory && (
+            <p className="mt-2 text-sm text-slate-600">Use the email you booked with to find your booking references.</p>
+          )}
         </div>
 
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">Email</label>
+            <label htmlFor="login-email" className="mb-1.5 block text-xs font-semibold text-slate-700">Email</label>
             <input
+              id="login-email"
               type="email"
               required
               autoComplete="email"
@@ -65,8 +76,9 @@ export function LoginPage() {
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">Password</label>
+            <label htmlFor="login-password" className="mb-1.5 block text-xs font-semibold text-slate-700">Password</label>
             <input
+              id="login-password"
               type="password"
               required
               autoComplete="current-password"
@@ -87,7 +99,7 @@ export function LoginPage() {
 
         <div className="flex items-center justify-between text-xs text-slate-600 border-t border-slate-200 pt-4">
           <Link to="/forgot-password" className="hover:text-blue-700">Forgot password?</Link>
-          <Link to="/register" className="font-semibold text-blue-700 hover:underline">Create account</Link>
+          <Link to={fromBookingHistory ? bookingHistoryRegisterPath : '/register'} className="font-semibold text-blue-700 hover:underline">Create account</Link>
         </div>
       </motion.div>
     </div>
@@ -96,6 +108,9 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const fromBookingHistory = params.get('from') === 'booking-history';
+  const signInPath = fromBookingHistory ? bookingHistorySignInPath : '/login';
   const [fullName, setFullName] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
@@ -133,8 +148,10 @@ export function RegisterPage() {
         className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 sm:p-8 shadow-card space-y-5"
       >
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Free Registration</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900">Create Customer Account</h1>
+          <h1 className="text-2xl font-bold text-slate-900">Create Customer Account</h1>
+          {fromBookingHistory && (
+            <p className="mt-2 text-sm text-slate-600">Use the same email you booked with. Verify it to see your previous bookings.</p>
+          )}
         </div>
 
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
@@ -145,7 +162,7 @@ export function RegisterPage() {
             </div>
             <button
               type="button"
-              onClick={() => navigate('/login')}
+              onClick={() => navigate(signInPath)}
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white"
             >
               Go to Login
@@ -184,16 +201,20 @@ export function RegisterPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                Password (8+ chars, upper, lower, digit, symbol)
-              </label>
+              <label htmlFor="registration-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
               <input
+                id="registration-password"
                 type="password"
                 required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                aria-describedby="registration-password-hint"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
+              <p id="registration-password-hint" className="mt-1 text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
             </div>
             <button
               type="submit"
@@ -207,7 +228,7 @@ export function RegisterPage() {
 
         <div className="text-center text-xs text-slate-600 border-t border-slate-200 pt-4">
           Already have an account?{' '}
-          <Link to="/login" className="font-semibold text-blue-700 hover:underline">Sign in</Link>
+          <Link to={signInPath} className="font-semibold text-blue-700 hover:underline">Sign in</Link>
         </div>
       </motion.div>
     </div>
@@ -249,6 +270,11 @@ export function VerifyEmailPage() {
         >
           Sign In
         </Link>
+        {ok && (
+          <Link to={bookingHistorySignInPath} className="block text-sm font-semibold text-blue-700 hover:underline">
+            Sign in to view booking history
+          </Link>
+        )}
       </div>
     </div>
   );
@@ -338,14 +364,21 @@ export function ResetPasswordPage() {
           <p className="text-sm text-emerald-700">{msg}</p>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
+            <label htmlFor="reset-password" className="sr-only">New password</label>
             <input
+              id="reset-password"
               type="password"
               required
+              minLength={8}
+              maxLength={128}
+              autoComplete="new-password"
+              aria-describedby="reset-password-hint"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="New strong password (8+ chars)"
+              placeholder="New password"
               className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
             />
+            <p id="reset-password-hint" className="text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
             <button
               type="submit"
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white"
@@ -382,8 +415,11 @@ export function AdminLoginPage() {
       });
       if (res.mfa_required) {
         setStep('mfa');
-      } else if (res.user) {
-        setError('This login is restricted to administrators with MFA.');
+      } else if (res.user?.role === 'admin' || res.user?.role === 'super_admin') {
+        setUser(res.user);
+        navigate('/admin', { replace: true });
+      } else {
+        setError('This login is restricted to administrators.');
       }
     } catch (err) {
       setError(err instanceof ApiError ? err.detail : 'Authentication failed.');
@@ -436,20 +472,24 @@ export function AdminLoginPage() {
         {step === 'credentials' ? (
           <form onSubmit={handleCredentials} className="space-y-4">
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
+              <label htmlFor="admin-email" className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
               <input
+                id="admin-email"
                 type="email"
                 required
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
+              <label htmlFor="admin-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
               <input
+                id="admin-password"
                 type="password"
                 required
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -460,7 +500,7 @@ export function AdminLoginPage() {
               disabled={loading}
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
             >
-              {loading ? 'Verifying...' : 'Continue to MFA'}
+              {loading ? 'Verifying...' : 'Sign in'}
             </button>
           </form>
         ) : (
@@ -473,6 +513,8 @@ export function AdminLoginPage() {
               inputMode="numeric"
               pattern="\d{6}"
               maxLength={6}
+              aria-label="Authenticator code"
+              autoComplete="one-time-code"
               required
               autoFocus
               value={totpCode}

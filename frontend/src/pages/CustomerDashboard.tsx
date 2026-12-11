@@ -401,11 +401,17 @@ export default function CustomerDashboard() {
               <input
                 type="password"
                 required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+                aria-label="New password"
+                aria-describedby="change-password-hint"
                 value={newPass}
                 onChange={(e) => setNewPass(e.target.value)}
-                placeholder="New strong password (8+ chars)"
+                placeholder="New password"
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
               />
+              <p id="change-password-hint" className="text-xs text-slate-600">At least 8 characters, one uppercase letter, and one special character.</p>
               <button
                 type="submit"
                 className="h-11 rounded-xl border border-slate-300 px-6 text-sm font-semibold text-slate-800 hover:bg-slate-50"

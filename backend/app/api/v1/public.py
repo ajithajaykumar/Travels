@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.models import Destination, PricingRule, Review, SiteSetting, Vehicle
 from app.schemas.admin import PricingRuleOut
@@ -42,6 +43,7 @@ async def get_public_bootstrap(db: AsyncSession = Depends(get_db)) -> dict[str, 
         "content": settings_map.get("homepage_content", {}),
         "currency": sys_vals.get("currency", "USD"),
         "cancellation_window_hours": sys_vals.get("default_cancellation_hours", 12),
+        "booking_reference_email_available": bool(get_settings().SMTP_HOST.strip()),
     }
 
 

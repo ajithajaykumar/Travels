@@ -108,7 +108,7 @@ export interface Booking {
   customer_phone: string;
   customer_email: string;
   requirements: string | null;
-  quoted_price: string;
+  quoted_price: string | null;
   currency: string;
   status: BookingStatus;
   rejection_reason: string | null;
@@ -162,6 +162,7 @@ export interface PublicBootstrap {
   content: HomepageContent;
   currency: string;
   cancellation_window_hours: number;
+  booking_reference_email_available?: boolean;
 }
 
 export interface NotificationItem {

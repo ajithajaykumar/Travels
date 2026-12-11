@@ -8,6 +8,7 @@ import { SiteDataProvider } from './context/SiteDataContext';
 import { HomePage } from './pages/HomePage';
 
 const TrackBookingPage = lazy(() => import('./pages/TrackBookingPage'));
+const BookingHistoryPage = lazy(() => import('./pages/BookingHistoryPage'));
 const CustomerDashboard = lazy(() => import('./pages/CustomerDashboard'));
 const AdminGate = lazy(() => import('./pages/AdminGate'));
 const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
@@ -50,6 +51,7 @@ function AppRoutes() {
           <Routes location={location} key={location.pathname}>
             <Route path="/" element={<PageTransition><HomePage /></PageTransition>} />
             <Route path="/track" element={<PageTransition><TrackBookingPage /></PageTransition>} />
+            <Route path="/booking-history" element={<PageTransition><BookingHistoryPage /></PageTransition>} />
             <Route path="/login" element={<PageTransition><LoginPage /></PageTransition>} />
             <Route path="/register" element={<PageTransition><RegisterPage /></PageTransition>} />
             <Route path="/verify-email" element={<PageTransition><VerifyEmailPage /></PageTransition>} />

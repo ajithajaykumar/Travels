@@ -1,20 +1,26 @@
 import { motion } from 'framer-motion';
-import { Search } from 'lucide-react';
+import { Phone, Search } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { BookingReferenceCard } from '../components/BookingReferenceCard';
 import { Footer } from '../components/Footer';
 import { StatusBadge } from '../components/StatusBadge';
+import { useSiteData } from '../context/SiteDataContext';
 import { ApiError, apiRequest } from '../lib/api';
-import { formatMoney } from '../lib/format';
+import { rememberBooking } from '../lib/bookingHistory';
+import { formatMoney, getBookingPhone } from '../lib/format';
 import type { Booking } from '../types';
 
 export default function TrackBookingPage() {
+  const { data } = useSiteData();
+  const phone = getBookingPhone(data?.contact?.phone);
   const [params] = useSearchParams();
   const [refCode, setRefCode] = useState(params.get('ref') || '');
   const [email, setEmail] = useState(params.get('email') || '');
   const [booking, setBooking] = useState<Booking | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const recoveryMode = params.get('recover') === '1';
 
   const performLookup = async (reference: string, custEmail: string) => {
     setError(null);
@@ -24,6 +30,7 @@ export default function TrackBookingPage() {
         method: 'POST',
         body: JSON.stringify({ booking_reference: reference, customer_email: custEmail }),
       });
+      rememberBooking({ reference: res.booking_reference, travelDate: res.travel_date });
       setBooking(res);
     } catch (err) {
       setBooking(null);
@@ -36,13 +43,15 @@ export default function TrackBookingPage() {
   useEffect(() => {
     const r = params.get('ref');
     const e = params.get('email');
-    if (r && e) performLookup(r, e);
-  }, [params]);
+    if (r && e && !recoveryMode) performLookup(r, e);
+  }, [params, recoveryMode]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    performLookup(refCode, email);
+    performLookup(refCode.trim(), email.trim());
   };
+
+  if (recoveryMode) return <Navigate to="/booking-history" replace />;
 
   return (
     <div className="min-h-screen bg-slate-50 pt-24 flex flex-col justify-between">
@@ -50,13 +59,15 @@ export default function TrackBookingPage() {
         <div>
           <span className="text-xs font-semibold uppercase tracking-wider text-blue-700">Booking Status</span>
           <h1 className="mt-1 text-3xl sm:text-4xl font-bold text-slate-900">Track Your Cab Booking</h1>
+          <Link to="/booking-history" className="mt-2 inline-block text-sm font-semibold text-blue-800 hover:underline">Booking history</Link>
         </div>
 
         <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-card space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Booking Reference</label>
+              <label htmlFor="track-booking-reference" className="mb-1.5 block text-xs font-semibold text-slate-700">Booking Reference</label>
               <input
+                id="track-booking-reference"
                 required
                 value={refCode}
                 onChange={(e) => setRefCode(e.target.value)}
@@ -65,8 +76,9 @@ export default function TrackBookingPage() {
               />
             </div>
             <div>
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">Email Address</label>
+              <label htmlFor="track-booking-email" className="mb-1.5 block text-xs font-semibold text-slate-700">Email Address</label>
               <input
+                id="track-booking-email"
                 type="email"
                 required
                 value={email}
@@ -79,14 +91,17 @@ export default function TrackBookingPage() {
 
           {error && <p className="text-sm text-rose-600">{error}</p>}
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white hover:bg-blue-800"
-          >
-            <Search className="h-4 w-4" />
-            {loading ? 'Checking...' : 'Check Status'}
-          </button>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex h-11 items-center gap-2 rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white hover:bg-blue-800"
+            >
+              <Search className="h-4 w-4" />
+              {loading ? 'Checking...' : 'Check Status'}
+            </button>
+            <Link to="/booking-history" className="text-sm font-semibold text-blue-800 hover:underline">Forgot your reference?</Link>
+          </div>
         </form>
 
         {booking && (
@@ -98,10 +113,12 @@ export default function TrackBookingPage() {
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <p className="text-xs font-semibold uppercase text-blue-700">{booking.trip_type} Trip</p>
-                <h2 className="text-2xl font-bold text-slate-900">{booking.booking_reference}</h2>
+                <h2 className="text-2xl font-bold text-slate-900">Booking details</h2>
               </div>
               <StatusBadge status={booking.status} />
             </div>
+
+            <BookingReferenceCard key={booking.booking_reference} reference={booking.booking_reference} />
 
             <div className="grid gap-4 sm:grid-cols-2 text-sm">
               <div>
@@ -140,6 +157,9 @@ export default function TrackBookingPage() {
                 ))}
               </div>
             )}
+            <a href={phone.href} className="inline-flex items-center gap-2 text-sm font-semibold text-blue-800 hover:underline">
+              <Phone className="h-4 w-4" aria-hidden="true" /> Call for booking enquiries · {phone.display}
+            </a>
           </motion.div>
         )}
       </div>
