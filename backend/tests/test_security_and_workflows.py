@@ -209,7 +209,7 @@ async def test_full_customer_auth_booking_idor_and_admin_mfa_workflow(monkeypatc
         # SQL Injection test in lookup & login
         sqli_res = await client_b.post(
             "/api/v1/bookings/lookup",
-            json={"booking_reference": "' OR '1'='1", "customer_email": email_a},
+            json={"booking_reference": "' OR '1'='1", "customer_phone": "+41445800001"},
             headers=csrf_b,
         )
         assert sqli_res.status_code == 404
@@ -268,7 +268,7 @@ async def test_full_customer_auth_booking_idor_and_admin_mfa_workflow(monkeypatc
         )
         assert bad_upload.status_code == 400
 
-        # Valid PNG upload succeeds & re-encodes to WebP
+        # Valid PNG upload succeeds & sanitizes cleanly to .png
         buf = io.BytesIO()
         Image.new("RGB", (64, 64), color=(212, 175, 55)).save(buf, format="PNG")
         good_upload = await admin_client.post(
@@ -278,7 +278,7 @@ async def test_full_customer_auth_booking_idor_and_admin_mfa_workflow(monkeypatc
         )
         assert good_upload.status_code == 200
         uploaded_url = good_upload.json()["url"]
-        assert uploaded_url.endswith(".webp")
+        assert uploaded_url.endswith(".png")
 
         # Path traversal attempt on /uploads/ blocked
         trav = await client_a.get("/uploads/..%2F..%2F.env")

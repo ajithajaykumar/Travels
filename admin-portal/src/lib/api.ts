@@ -1,6 +1,11 @@
 const API_BASE = '/api/v1';
 
 let cachedCsrfToken: string | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function clearCachedCsrfToken(): void {
+  cachedCsrfToken = null;
+}
 
 function readCookie(name: string): string | null {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -65,15 +70,35 @@ export async function apiRequest<T>(
     !path.startsWith('/auth/refresh') &&
     !path.startsWith('/auth/mfa-verify')
   ) {
-    const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
-      method: 'POST',
-      headers: { 'X-CSRF-Token': await ensureCsrfToken() },
-      credentials: 'include',
-    });
-    if (refreshRes.ok) {
-      cachedCsrfToken = readCookie('aurelia_csrf') || cachedCsrfToken;
+    if (!refreshInFlight) {
+      refreshInFlight = (async () => {
+        try {
+          const refreshRes = await fetch(`${API_BASE}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'X-CSRF-Token': await ensureCsrfToken() },
+            credentials: 'include',
+          });
+          if (refreshRes.ok) {
+            cachedCsrfToken = readCookie('aurelia_csrf') || cachedCsrfToken;
+            return true;
+          }
+          return false;
+        } catch {
+          return false;
+        } finally {
+          refreshInFlight = null;
+        }
+      })();
+    }
+    const refreshed = await refreshInFlight;
+    if (refreshed) {
       return apiRequest<T>(path, options, false);
     }
+    if (path.startsWith('/admin') || path === '/auth/me') {
+      window.dispatchEvent(new CustomEvent('kgr:auth-required'));
+    }
+  } else if (res.status === 401 && (path.startsWith('/admin') || path === '/auth/me')) {
+    window.dispatchEvent(new CustomEvent('kgr:auth-required'));
   }
 
   const contentType = res.headers.get('content-type') || '';

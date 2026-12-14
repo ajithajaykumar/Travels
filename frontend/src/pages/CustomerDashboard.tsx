@@ -1,6 +1,6 @@
 import { Bell, Calendar, LifeBuoy, Lock, Star, User as UserIcon } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
@@ -13,7 +13,19 @@ type Tab = 'upcoming' | 'history' | 'profile' | 'reviews' | 'support';
 export default function CustomerDashboard() {
   const { user, loading: authLoading, refreshUser } = useAuth();
   const { data: siteData } = useSiteData();
-  const [tab, setTab] = useState<Tab>('upcoming');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab') as Tab | null;
+  const tab: Tab =
+    rawTab && ['upcoming', 'history', 'reviews', 'profile', 'support'].includes(rawTab)
+      ? rawTab
+      : 'upcoming';
+  const setTab = (next: Tab) => {
+    if (next === 'upcoming') {
+      setSearchParams({});
+    } else {
+      setSearchParams({ tab: next });
+    }
+  };
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [myReviews, setMyReviews] = useState<Review[]>([]);
@@ -430,7 +442,7 @@ export default function CustomerDashboard() {
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <a
-                href={`tel:${(contact?.phone || '+919790180498').replace(/[^+\d]/g, '')}`}
+                href={`tel:${(contact?.phone || '+919385394338').replace(/[^+\d]/g, '')}`}
                 aria-label="Call Support"
                 title="Call Support"
                 className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white"
@@ -438,7 +450,7 @@ export default function CustomerDashboard() {
                 Call Support
               </a>
               <a
-                href={`https://wa.me/${(contact?.whatsapp || '+919790180498').replace(/[^0-9]/g, '')}`}
+                href={`https://wa.me/${(contact?.whatsapp || '+919385394338').replace(/[^0-9]/g, '')}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white"

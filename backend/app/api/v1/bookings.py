@@ -5,18 +5,20 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_optional_user, require_customer
 from app.core.config import get_settings
+from app.core.logging import log_security_event, track_security_anomaly
 from app.core.rate_limit import get_client_ip, rate_limiter
-from app.core.security import hash_token
+from app.core.security import compute_otp_hmac, hash_token, verify_otp_hmac
 from app.db.session import AsyncSessionLocal, get_db
 from app.models import (
     Booking,
+    BookingLookupOtp,
     BookingStatusHistory,
     Destination,
     PricingRule,
@@ -29,13 +31,19 @@ from app.schemas.booking import (
     BookingCreateRequest,
     BookingLookupRequest,
     BookingOut,
+    BookingPhoneLookupRequest,
+    BookingPhoneOtpChallengeOut,
+    BookingPhoneOtpRequest,
     BookingReferenceRecoveryRequest,
+    BookingReferenceSummaryOut,
     CabRequestCreate,
     CabRequestReceipt,
+    PublicBookingLookupOut,
     QuotePreviewRequest,
 )
 from app.services.audit import log_audit, notify
 from app.services.email import send_email
+from app.services.messaging import normalize_phone_digits, send_booking_lookup_otp, send_booking_reference_to_mobile
 from app.services.pricing import compute_authoritative_quote
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
@@ -82,7 +90,7 @@ async def create_booking(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ) -> BookingOut:
-    booking = await _save_booking(payload, request, current_user, db)
+    booking, _ = await _save_booking(payload, request, current_user, db)
     created = await db.scalar(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
@@ -98,8 +106,11 @@ async def request_cab(
     current_user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ) -> CabRequestReceipt:
-    booking = await _save_booking(payload, request, current_user, db)
-    return CabRequestReceipt(booking_reference=booking.booking_reference)
+    booking, mobile_status = await _save_booking(payload, request, current_user, db)
+    return CabRequestReceipt(
+        booking_reference=booking.booking_reference,
+        mobile_dispatch_status=mobile_status,
+    )
 
 
 async def _find_cab_request(db: AsyncSession, request_id: UUID, customer_email: str) -> Booking | None:
@@ -114,7 +125,7 @@ async def _save_booking(
     request: Request,
     current_user: User | None,
     db: AsyncSession,
-) -> Booking:
+) -> tuple[Booking, str]:
     ip = get_client_ip(request)
     await rate_limiter.check(f"booking:ip:{ip}", limit=12, window_seconds=300)
     customer_email = payload.customer_email.lower()
@@ -123,7 +134,7 @@ async def _save_booking(
     if request_id:
         existing = await _find_cab_request(db, request_id, customer_email)
         if existing:
-            return existing
+            return existing, "already_dispatched"
 
     vehicle = await db.scalar(
         select(Vehicle).where(Vehicle.id == payload.vehicle_id, Vehicle.is_available.is_(True)).with_for_update()
@@ -193,7 +204,7 @@ async def _save_booking(
             await db.rollback()
             existing = await _find_cab_request(db, request_id, customer_email)
             if existing:
-                return existing
+                return existing, "already_dispatched"
         raise
 
     db.add(
@@ -238,29 +249,151 @@ async def _save_booking(
     )
     await db.commit()
 
-    return booking
+    mobile_status = await send_booking_reference_to_mobile(
+        customer_phone=booking.customer_phone,
+        customer_name=booking.customer_name,
+        booking_reference=ref,
+        vehicle_name=vehicle.name,
+        travel_date=booking.travel_date.isoformat(),
+        pickup_time=booking.pickup_time.strftime("%H:%M"),
+    )
+
+    return booking, mobile_status
 
 
-@router.post("/lookup", response_model=BookingOut)
+@router.post("/lookup", response_model=PublicBookingLookupOut)
 async def lookup_guest_booking(
     payload: BookingLookupRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> BookingOut:
+) -> PublicBookingLookupOut:
     ip = get_client_ip(request)
     await rate_limiter.check(f"lookup:ip:{ip}", limit=15, window_seconds=300)
+
+    input_digits = normalize_phone_digits(payload.customer_phone)
+    if len(input_digits) < 8:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No matching reservation found.")
+    await rate_limiter.check(f"lookup:phone:{hash_token(input_digits)}", limit=10, window_seconds=300)
 
     booking = await db.scalar(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
-        .where(
-            Booking.booking_reference == payload.booking_reference.upper(),
-            func.lower(Booking.customer_email) == payload.customer_email.lower(),
+        .where(Booking.booking_reference == payload.booking_reference.upper())
+    )
+    if not booking or normalize_phone_digits(booking.customer_phone) != input_digits:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No matching reservation found.")
+    return PublicBookingLookupOut.model_validate(booking)
+
+
+@router.post("/find-by-phone/request-otp", response_model=BookingPhoneOtpChallengeOut)
+async def request_booking_phone_otp(
+    payload: BookingPhoneOtpRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> BookingPhoneOtpChallengeOut:
+    ip = get_client_ip(request)
+    await rate_limiter.check(f"find_phone_otp:ip:{ip}", limit=5, window_seconds=300)
+
+    input_digits = normalize_phone_digits(payload.customer_phone)
+    challenge_id = secrets.token_urlsafe(24)
+    generic_msg = "If bookings exist for this mobile number, a 6-digit verification OTP has been dispatched."
+    if len(input_digits) < 10:
+        return BookingPhoneOtpChallengeOut(challenge_id=challenge_id, expires_in_seconds=300, message=generic_msg)
+
+    phone_hash = hash_token(input_digits)
+    await rate_limiter.check(f"find_phone_otp:num:{phone_hash}", limit=3, window_seconds=300)
+
+    tail10 = input_digits[-10:]
+    candidates = (
+        await db.scalars(
+            select(Booking)
+            .where(func.regexp_replace(Booking.customer_phone, "[^0-9]", "", "g").endswith(tail10))
+            .order_by(Booking.created_at.desc())
+            .limit(20)
+        )
+    ).all()
+    matched = [b for b in candidates if normalize_phone_digits(b.customer_phone) == input_digits]
+    if not matched:
+        return BookingPhoneOtpChallengeOut(challenge_id=challenge_id, expires_in_seconds=300, message=generic_msg)
+
+    now = datetime.now(timezone.utc)
+    # Invalidate prior unconsumed OTPs for this phone so older codes cannot be accepted
+    await db.execute(
+        update(BookingLookupOtp)
+        .where(BookingLookupOtp.phone_hash == phone_hash, BookingLookupOtp.used_at.is_(None))
+        .values(used_at=now)
+    )
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    otp_hmac = compute_otp_hmac(challenge_id, phone_hash, otp_code)
+    db.add(
+        BookingLookupOtp(
+            challenge_id=challenge_id,
+            phone_hash=phone_hash,
+            otp_hash=otp_hmac,
+            expires_at=now + timedelta(minutes=5),
         )
     )
-    if not booking:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No matching reservation found.")
-    return BookingOut.model_validate(booking)
+    await db.commit()
+    await send_booking_lookup_otp(customer_phone=payload.customer_phone, otp_code=otp_code)
+    return BookingPhoneOtpChallengeOut(challenge_id=challenge_id, expires_in_seconds=300, message=generic_msg)
+
+
+@router.post("/find-by-phone", response_model=list[BookingReferenceSummaryOut])
+async def find_bookings_by_phone(
+    payload: BookingPhoneLookupRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> list[BookingReferenceSummaryOut]:
+    ip = get_client_ip(request)
+    await rate_limiter.check(f"find_phone:ip:{ip}", limit=10, window_seconds=300)
+
+    input_digits = normalize_phone_digits(payload.customer_phone)
+    if len(input_digits) < 10:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+    phone_hash = hash_token(input_digits)
+    await rate_limiter.check(f"find_phone:num:{phone_hash}", limit=5, window_seconds=300)
+
+    now = datetime.now(timezone.utc)
+    otp_row = await db.scalar(
+        select(BookingLookupOtp)
+        .where(BookingLookupOtp.challenge_id == payload.challenge_id)
+        .with_for_update()
+    )
+    if (
+        not otp_row
+        or otp_row.phone_hash != phone_hash
+        or otp_row.used_at is not None
+        or otp_row.expires_at <= now
+        or otp_row.attempts >= 5
+    ):
+        log_security_event("BOOKING_OTP_FAILED", severity="WARNING", ip=ip, path=request.url.path)
+        track_security_anomaly("booking_otp_fail", ip, threshold=5, window_seconds=300, ip=ip)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+
+    if not verify_otp_hmac(payload.challenge_id, phone_hash, payload.otp_code, otp_row.otp_hash):
+        otp_row.attempts += 1
+        if otp_row.attempts >= 5:
+            otp_row.used_at = now
+        await db.commit()
+        log_security_event("BOOKING_OTP_MISMATCH", severity="WARNING", ip=ip, path=request.url.path)
+        track_security_anomaly("booking_otp_fail", ip, threshold=5, window_seconds=300, ip=ip)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired verification code.")
+
+    otp_row.used_at = now
+    tail10 = input_digits[-10:]
+    candidates = (
+        await db.scalars(
+            select(Booking)
+            .where(func.regexp_replace(Booking.customer_phone, "[^0-9]", "", "g").endswith(tail10))
+            .order_by(Booking.created_at.desc())
+            .limit(20)
+        )
+    ).all()
+    matched = [b for b in candidates if normalize_phone_digits(b.customer_phone) == input_digits]
+    await db.commit()
+    if not matched:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No booking found for this mobile number.")
+    return [BookingReferenceSummaryOut.model_validate(b) for b in matched]
 
 
 def _account_booking_scope(user: User) -> ColumnElement[bool]:
@@ -386,11 +519,12 @@ async def cancel_my_booking(
             detail=f"Reservations in '{booking.status}' state cannot be cancelled online.",
         )
 
-    # Enforce cancellation policy window for already-confirmed/assigned bookings
+    # Enforce cancellation policy window for already-confirmed/assigned bookings (India time)
     rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == booking.trip_type))
     window_hours = rule.cancellation_window_hours if rule else 12
-    pickup_dt = datetime.combine(booking.travel_date, booking.pickup_time, tzinfo=timezone.utc)
-    if booking.status in {"confirmed", "assigned"} and (pickup_dt - datetime.now(timezone.utc)) < timedelta(hours=window_hours):
+    india_tz = timezone(timedelta(hours=5, minutes=30))
+    pickup_dt = datetime.combine(booking.travel_date, booking.pickup_time, tzinfo=india_tz)
+    if booking.status in {"confirmed", "assigned"} and (pickup_dt - datetime.now(india_tz)) < timedelta(hours=window_hours):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Confirmed charters cannot be cancelled within {window_hours} hours of departure. Please contact concierge.",

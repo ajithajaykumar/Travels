@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { StatusBadge } from '../components/StatusBadge';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
@@ -127,9 +128,11 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function AdminDashboard() {
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   const { reload: reloadSite } = useSiteData();
+  const navigate = useNavigate();
   const [active, setActive] = useState<AdminModule>('analytics');
+  const [sessionReady, setSessionReady] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
@@ -206,13 +209,22 @@ export default function AdminDashboard() {
   const [destEditForm, setDestEditForm] = useState<Record<string, string | number>>({});
   const [newCompanyLocation, setNewCompanyLocation] = useState('');
 
-  const handleApiError = (e: unknown) => {
-    if (e instanceof ApiError) {
-      setErr(e.errors?.[0]?.message || e.detail);
-    } else {
-      setErr('Operation failed.');
-    }
-  };
+  const handleApiError = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError) {
+        if (e.status === 401) {
+          setSessionReady(false);
+          setUser(null);
+          navigate('/admin/login', { replace: true });
+          return;
+        }
+        setErr(e.errors?.[0]?.message || e.detail);
+      } else {
+        setErr('Operation failed.');
+      }
+    },
+    [navigate, setUser]
+  );
 
   const loadModule = useCallback(
     async (mod: AdminModule) => {
@@ -271,13 +283,16 @@ export default function AdminDashboard() {
         } else if (mod === 'settings') {
           setSysSettings(await apiRequest('/admin/settings'));
         }
+        if (loadId === latestLoad.current) {
+          setSessionReady(true);
+        }
       } catch (e) {
         if (loadId === latestLoad.current) handleApiError(e);
       } finally {
         if (loadId === latestLoad.current) setRefreshing(false);
       }
     },
-    [bookingStatusFilter, bookingFilters]
+    [bookingStatusFilter, bookingFilters, handleApiError]
   );
 
   useEffect(() => {
@@ -300,12 +315,44 @@ export default function AdminDashboard() {
   };
 
   const handleImageUpload = async (file: File, onUploaded: (url: string) => void) => {
+    setErr(null);
+    setMsg(null);
+    const lowerName = file.name.trim().toLowerCase();
+    const parts = lowerName.split('.');
+    const ext = parts.length === 2 ? `.${parts[1]}` : '';
+    const allowedMime = file.type === 'image/jpeg' || file.type === 'image/png';
+    const allowedExt = ext === '.jpg' || ext === '.jpeg' || ext === '.png';
+    if (!allowedMime || !allowedExt) {
+      setErr('Only single-extension JPG (.jpg, .jpeg) and PNG (.png) images are allowed.');
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+      setErr('Image size must be between 1 byte and 5 MB.');
+      return;
+    }
+    const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    const isJpeg = file.type === 'image/jpeg' && header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+    const isPng =
+      file.type === 'image/png' &&
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a;
+    if (!isJpeg && !isPng) {
+      setErr('Invalid image file signature. Only authentic JPG and PNG files are allowed.');
+      return;
+    }
     const fd = new FormData();
     fd.append('file', file);
     try {
       const res = await apiRequest<{ url: string }>('/admin/uploads/image', { method: 'POST', body: fd });
       onUploaded(res.url);
-      setMsg('Image validated, re-encoded to WebP, and uploaded.');
+      setMsg('Image validated, sanitized (JPG/PNG), and uploaded.');
     } catch (e) {
       handleApiError(e);
     }
@@ -342,6 +389,14 @@ export default function AdminDashboard() {
   const totalBookingsCount = Number(analytics?.total_bookings || 0);
   const pendingCount = Number(analytics?.pending_bookings || 0);
   const unreadCount = Number(analytics?.unread_notifications || 0);
+
+  if (!sessionReady) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-sm font-semibold text-slate-200">
+        Verifying administrator session...
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100/80 text-slate-900 flex">
@@ -1206,7 +1261,7 @@ export default function AdminDashboard() {
                     <div className="flex items-end">
                       <label className="h-10 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 text-xs font-semibold text-blue-700 cursor-pointer">
                         <Upload className="h-4 w-4" /> Upload Photo
-                        <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => {
+                        <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => {
                           const f = e.target.files?.[0];
                           if (f) handleImageUpload(f, (url) => setNewVehicle((v) => ({ ...v, image_url: url })));
                         }} />

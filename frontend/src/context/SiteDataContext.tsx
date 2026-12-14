@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '../lib/api';
 import type { PublicBootstrap } from '../types';
 
@@ -15,11 +15,13 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
   const [data, setData] = useState<PublicBootstrap | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const lastFetchedAt = useRef(0);
 
   const reload = useCallback(async () => {
     try {
       setError(null);
       const res = await apiRequest<PublicBootstrap>('/public/bootstrap');
+      lastFetchedAt.current = Date.now();
       setData(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load KGR Travels fleet data.');
@@ -30,6 +32,18 @@ export function SiteDataProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     reload();
+  }, [reload]);
+
+  useEffect(() => {
+    const refreshIfStale = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastFetchedAt.current > 15000) {
+        reload();
+      }
+    };
+    document.addEventListener('visibilitychange', refreshIfStale);
+    return () => {
+      document.removeEventListener('visibilitychange', refreshIfStale);
+    };
   }, [reload]);
 
   return (

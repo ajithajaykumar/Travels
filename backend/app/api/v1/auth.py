@@ -1,28 +1,38 @@
 import time as time_mod
 import uuid
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pyotp
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, require_admin
+from app.api.deps import get_current_user, require_admin, require_admin_reauth
 from app.core.config import get_settings
+from app.core.logging import log_security_event, track_security_anomaly
 from app.core.rate_limit import get_client_ip, rate_limiter
 from app.core.security import (
+    ACCESS_COOKIE_NAME,
+    MFA_ENROLL_COOKIE_NAME,
     MFA_PENDING_COOKIE_NAME,
     REAUTH_COOKIE_NAME,
     REFRESH_COOKIE_NAME,
     CSRF_COOKIE_NAME,
+    _cookie_kwargs,
     clear_auth_cookies,
+    consume_mfa_recovery_code,
     create_jwt_token,
     decode_jwt_token,
     decrypt_mfa_secret,
+    encrypt_mfa_secret,
     generate_csrf_token,
+    generate_mfa_recovery_codes,
     generate_opaque_token,
+    generate_totp_secret,
     hash_password,
     hash_token,
+    is_secure_request,
     needs_rehash,
     set_auth_cookies,
     verify_password,
@@ -34,6 +44,8 @@ from app.schemas.auth import (
     AuthResponse,
     ForgotPasswordRequest,
     LoginRequest,
+    MfaEnrollConfirmRequest,
+    MfaRecoveryVerifyRequest,
     MfaVerifyRequest,
     ReauthRequest,
     RegisterRequest,
@@ -50,7 +62,18 @@ settings = get_settings()
 
 # Pre-computed dummy Argon2id hash to equalize timing when email does not exist
 _DUMMY_HASH = hash_password("Dummy!Password#TimingGuard99")
-_PASSWORD_ONLY_ADMIN_REFRESH_PREFIX = "password-only."
+MAX_ABSOLUTE_SESSION_SECONDS = 14 * 24 * 3600
+
+
+async def _generate_unique_refresh_token(db: AsyncSession) -> str:
+    for _ in range(5):
+        candidate = generate_opaque_token(40)
+        exists = await db.scalar(
+            select(UserSession.id).where(UserSession.refresh_token_hash == hash_token(candidate))
+        )
+        if not exists:
+            return candidate
+    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Could not issue unique session token.")
 
 
 @router.get("/csrf")
@@ -63,9 +86,7 @@ async def get_csrf_token(request: Request, response: Response) -> dict[str, str]
         httponly=False,
         max_age=settings.REFRESH_TOKEN_EXPIRE_SECONDS,
         path="/",
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN or None,
+        **_cookie_kwargs(request=request),
     )
     return {"csrf_token": token}
 
@@ -78,25 +99,33 @@ async def _issue_session(
     user: User,
     mfa_verified: bool,
 ) -> str:
-    raw_refresh = generate_opaque_token(32)
-    if user.role in {"admin", "super_admin"} and not mfa_verified:
-        raw_refresh = _PASSWORD_ONLY_ADMIN_REFRESH_PREFIX + raw_refresh
+    now = datetime.now(timezone.utc)
+    if user.role in {"admin", "super_admin"}:
+        await db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+    raw_refresh = await _generate_unique_refresh_token(db)
+    session_id = uuid.uuid4()
     session_row = UserSession(
+        id=session_id,
         user_id=user.id,
         token_family=uuid.uuid4(),
         refresh_token_hash=hash_token(raw_refresh),
         user_agent=request.headers.get("User-Agent", "")[:250],
         ip_address=get_client_ip(request),
-        expires_at=datetime.now(timezone.utc) + timedelta(seconds=settings.REFRESH_TOKEN_EXPIRE_SECONDS),
+        expires_at=now + timedelta(seconds=settings.REFRESH_TOKEN_EXPIRE_SECONDS),
+        mfa_verified=mfa_verified,
     )
     db.add(session_row)
     access_jwt = create_jwt_token(
         subject=str(user.id),
         token_type="access",
         expires_seconds=settings.ACCESS_TOKEN_EXPIRE_SECONDS,
-        extra_claims={"role": user.role, "mfa_verified": mfa_verified},
+        extra_claims={"role": user.role, "mfa_verified": mfa_verified, "sid": str(session_id)},
     )
-    return set_auth_cookies(response, access_jwt, raw_refresh)
+    return set_auth_cookies(response, access_jwt, raw_refresh, request=request)
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
@@ -286,6 +315,16 @@ async def login(
         user.failed_login_attempts += 1
         if user.failed_login_attempts >= 5:
             user.locked_until = now + timedelta(minutes=15)
+        log_security_event(
+            "LOGIN_FAILED_PASSWORD",
+            severity="WARNING",
+            ip=ip,
+            user_id=str(user.id),
+            email=user.email,
+            path=request.url.path,
+            details={"failed_attempts": user.failed_login_attempts},
+        )
+        track_security_anomaly("login_failure", ip, threshold=5, window_seconds=300, ip=ip, email=user.email)
         await log_audit(
             db,
             action="LOGIN_FAILED_PASSWORD",
@@ -332,9 +371,7 @@ async def login(
             httponly=True,
             max_age=300,
             path="/api/v1/auth",
-            secure=settings.COOKIE_SECURE,
-            samesite=settings.COOKIE_SAMESITE,
-            domain=settings.COOKIE_DOMAIN or None,
+            **_cookie_kwargs(request=request, samesite="strict"),
         )
         await log_audit(
             db,
@@ -382,7 +419,7 @@ async def verify_admin_mfa(
     if not claims:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired MFA challenge.")
 
-    user = await db.scalar(select(User).where(User.id == uuid.UUID(claims["sub"])))
+    user = await db.scalar(select(User).where(User.id == uuid.UUID(claims["sub"])).with_for_update())
     if not user or not user.is_active or user.role not in {"admin", "super_admin"} or not user.mfa_secret_encrypted:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
 
@@ -392,7 +429,7 @@ async def verify_admin_mfa(
 
     secret = decrypt_mfa_secret(user.mfa_secret_encrypted)
     current_timestep = int(time_mod.time() // 30)
-    if user.mfa_last_timestep == current_timestep:
+    if user.mfa_last_timestep is not None and current_timestep <= user.mfa_last_timestep:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="This MFA code was already used. Wait for the next code.")
 
     if not verify_totp_code(secret, payload.code):
@@ -415,7 +452,11 @@ async def verify_admin_mfa(
     user.locked_until = None
     user.mfa_last_timestep = current_timestep
     user.last_login_at = now
-    response.delete_cookie(key=MFA_PENDING_COOKIE_NAME, path="/api/v1/auth")
+    response.delete_cookie(
+        key=MFA_PENDING_COOKIE_NAME,
+        path="/api/v1/auth",
+        **_cookie_kwargs(request=request, samesite="strict"),
+    )
     csrf = await _issue_session(db=db, response=response, request=request, user=user, mfa_verified=True)
     await log_audit(
         db,
@@ -431,6 +472,203 @@ async def verify_admin_mfa(
     return AuthResponse(user=UserPublic.model_validate(user), mfa_required=False, csrf_token=csrf)
 
 
+@router.post("/mfa-recover", response_model=AuthResponse)
+async def verify_admin_mfa_recovery(
+    payload: MfaRecoveryVerifyRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> AuthResponse:
+    ip = get_client_ip(request)
+    await rate_limiter.check(f"mfa-recover:ip:{ip}", limit=5, window_seconds=300)
+
+    pending_tok = request.cookies.get(MFA_PENDING_COOKIE_NAME)
+    if not pending_tok:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="MFA challenge expired or missing.")
+
+    claims = decode_jwt_token(pending_tok, expected_type="mfa_pending")
+    if not claims:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired MFA challenge.")
+
+    user = await db.scalar(select(User).where(User.id == uuid.UUID(claims["sub"])).with_for_update())
+    if not user or not user.is_active or user.role not in {"admin", "super_admin"}:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
+
+    now = datetime.now(timezone.utc)
+    if user.locked_until and user.locked_until > now:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Account temporarily locked due to repeated failed attempts.")
+
+    ok, updated_hashes = consume_mfa_recovery_code(user.mfa_recovery_hashes, payload.recovery_code)
+    if not ok:
+        user.failed_login_attempts += 1
+        if user.failed_login_attempts >= 5:
+            user.locked_until = now + timedelta(minutes=15)
+        log_security_event(
+            "ADMIN_MFA_RECOVERY_FAILED",
+            severity="WARNING",
+            ip=ip,
+            user_id=str(user.id),
+            email=user.email,
+            path=request.url.path,
+        )
+        await log_audit(
+            db,
+            action="ADMIN_MFA_RECOVERY_FAILED",
+            resource_type="user",
+            resource_id=str(user.id),
+            actor_id=user.id,
+            actor_email=user.email,
+            request=request,
+        )
+        await db.commit()
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA recovery code.")
+
+    user.mfa_recovery_hashes = updated_hashes
+    user.failed_login_attempts = 0
+    user.locked_until = None
+    user.last_login_at = now
+    response.delete_cookie(
+        key=MFA_PENDING_COOKIE_NAME,
+        path="/api/v1/auth",
+        **_cookie_kwargs(request=request, samesite="strict"),
+    )
+    csrf = await _issue_session(db=db, response=response, request=request, user=user, mfa_verified=True)
+    log_security_event(
+        "ADMIN_MFA_RECOVERY_USED",
+        severity="WARNING",
+        ip=ip,
+        user_id=str(user.id),
+        email=user.email,
+        path=request.url.path,
+    )
+    await log_audit(
+        db,
+        action="ADMIN_MFA_RECOVERY_USED",
+        resource_type="user",
+        resource_id=str(user.id),
+        actor_id=user.id,
+        actor_email=user.email,
+        request=request,
+    )
+    await db.commit()
+    await db.refresh(user)
+    return AuthResponse(user=UserPublic.model_validate(user), mfa_required=False, csrf_token=csrf)
+
+
+@router.post("/mfa/enroll")
+async def start_admin_mfa_enrollment(
+    request: Request,
+    response: Response,
+    admin: User = Depends(require_admin),
+    _reauth: User = Depends(require_admin_reauth),
+) -> dict[str, str]:
+    secret = generate_totp_secret()
+    pending_enroll = create_jwt_token(
+        subject=str(admin.id),
+        token_type="mfa_enroll",
+        expires_seconds=300,
+        extra_claims={"enc_secret": encrypt_mfa_secret(secret)},
+    )
+    response.set_cookie(
+        key=MFA_ENROLL_COOKIE_NAME,
+        value=pending_enroll,
+        httponly=True,
+        max_age=300,
+        path="/api/v1/auth",
+        **_cookie_kwargs(request=request, samesite="strict"),
+    )
+    uri = pyotp.TOTP(secret).provisioning_uri(name=admin.email, issuer_name="KGR Travels")
+    return {"provisioning_uri": uri, "message": "Scan URI and confirm with a 6-digit authenticator code."}
+
+
+@router.post("/mfa/confirm")
+async def confirm_admin_mfa_enrollment(
+    payload: MfaEnrollConfirmRequest,
+    request: Request,
+    response: Response,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    tok = request.cookies.get(MFA_ENROLL_COOKIE_NAME)
+    claims = decode_jwt_token(tok or "", expected_type="mfa_enroll") if tok else None
+    if not claims or claims.get("sub") != str(admin.id) or not claims.get("enc_secret"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Missing or expired MFA enrollment session.")
+
+    secret = decrypt_mfa_secret(claims["enc_secret"])
+    if not verify_totp_code(secret, payload.code):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authenticator code.")
+
+    plain_codes, hashed_json = generate_mfa_recovery_codes()
+    now = datetime.now(timezone.utc)
+    admin.mfa_secret_encrypted = claims["enc_secret"]
+    admin.mfa_enabled = True
+    admin.mfa_last_timestep = int(time_mod.time() // 30)
+    admin.mfa_recovery_hashes = hashed_json
+
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == admin.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    response.delete_cookie(
+        key=MFA_ENROLL_COOKIE_NAME,
+        path="/api/v1/auth",
+        **_cookie_kwargs(request=request, samesite="strict"),
+    )
+    csrf = await _issue_session(db=db, response=response, request=request, user=admin, mfa_verified=True)
+    log_security_event(
+        "ADMIN_MFA_ENROLLED",
+        severity="INFO",
+        ip=get_client_ip(request),
+        user_id=str(admin.id),
+        email=admin.email,
+        path=request.url.path,
+    )
+    await log_audit(
+        db,
+        action="ADMIN_MFA_ENROLLED",
+        resource_type="user",
+        resource_id=str(admin.id),
+        actor_id=admin.id,
+        actor_email=admin.email,
+        request=request,
+    )
+    await db.commit()
+    return {"message": "MFA enrolled cleanly. Save these single-use recovery codes securely.", "recovery_codes": plain_codes, "csrf_token": csrf}
+
+
+@router.post("/mfa/recovery-codes")
+async def regenerate_admin_recovery_codes(
+    request: Request,
+    admin: User = Depends(require_admin),
+    _reauth: User = Depends(require_admin_reauth),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    if not admin.mfa_enabled:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Enable MFA before generating recovery codes.")
+    plain_codes, hashed_json = generate_mfa_recovery_codes()
+    admin.mfa_recovery_hashes = hashed_json
+    log_security_event(
+        "ADMIN_MFA_RECOVERY_ROTATED",
+        severity="INFO",
+        ip=get_client_ip(request),
+        user_id=str(admin.id),
+        email=admin.email,
+        path=request.url.path,
+    )
+    await log_audit(
+        db,
+        action="ADMIN_MFA_RECOVERY_ROTATED",
+        resource_type="user",
+        resource_id=str(admin.id),
+        actor_id=admin.id,
+        actor_email=admin.email,
+        request=request,
+    )
+    await db.commit()
+    return {"recovery_codes": plain_codes}
+
+
 @router.post("/admin-reauth")
 async def admin_reauthenticate(
     payload: ReauthRequest,
@@ -439,7 +677,21 @@ async def admin_reauthenticate(
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    ip = get_client_ip(request)
+    await rate_limiter.check(f"reauth:ip:{ip}", limit=5, window_seconds=60)
+    await rate_limiter.check(f"reauth:user:{admin.id}", limit=5, window_seconds=300)
+
+    now = datetime.now(timezone.utc)
+    if admin.locked_until and admin.locked_until > now:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Account temporarily locked due to repeated failed attempts. Try again later.",
+        )
+
     if not verify_password(payload.password, admin.password_hash):
+        admin.failed_login_attempts += 1
+        if admin.failed_login_attempts >= 5:
+            admin.locked_until = now + timedelta(minutes=15)
         await log_audit(
             db,
             action="ADMIN_REAUTH_FAILED",
@@ -448,6 +700,7 @@ async def admin_reauthenticate(
             actor_id=admin.id,
             actor_email=admin.email,
             request=request,
+            details={"failed_attempts": admin.failed_login_attempts},
         )
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid password.")
@@ -457,8 +710,14 @@ async def admin_reauthenticate(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="TOTP code required for re-authentication.")
         secret = decrypt_mfa_secret(admin.mfa_secret_encrypted)
         if not verify_totp_code(secret, payload.totp_code):
+            admin.failed_login_attempts += 1
+            if admin.failed_login_attempts >= 5:
+                admin.locked_until = now + timedelta(minutes=15)
+            await db.commit()
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA code.")
 
+    admin.failed_login_attempts = 0
+    admin.locked_until = None
     reauth_tok = create_jwt_token(
         subject=str(admin.id),
         token_type="reauth",
@@ -470,9 +729,7 @@ async def admin_reauthenticate(
         httponly=True,
         max_age=settings.ADMIN_REAUTH_EXPIRE_SECONDS,
         path="/api/v1",
-        secure=settings.COOKIE_SECURE,
-        samesite=settings.COOKIE_SAMESITE,
-        domain=settings.COOKIE_DOMAIN or None,
+        **_cookie_kwargs(request=request, samesite="strict"),
     )
     await log_audit(
         db,
@@ -502,7 +759,7 @@ async def refresh_session(
     now = datetime.now(timezone.utc)
 
     if not session_row:
-        clear_auth_cookies(response)
+        clear_auth_cookies(response, request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session.")
 
     # Reuse detection: if an already-rotated token is presented again, revoke entire family
@@ -521,48 +778,61 @@ async def refresh_session(
             request=request,
         )
         await db.commit()
-        clear_auth_cookies(response)
+        clear_auth_cookies(response, request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session compromised. Please sign in again.")
 
     if session_row.expires_at < now:
-        clear_auth_cookies(response)
+        clear_auth_cookies(response, request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired.")
+
+    family_started = await db.scalar(
+        select(func.min(UserSession.created_at)).where(UserSession.token_family == session_row.token_family)
+    )
+    if family_started and (family_started + timedelta(seconds=MAX_ABSOLUTE_SESSION_SECONDS)) < now:
+        await db.execute(
+            update(UserSession)
+            .where(UserSession.token_family == session_row.token_family, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        await db.commit()
+        clear_auth_cookies(response, request=request)
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session maximum lifetime reached. Please sign in again.")
 
     user = await db.scalar(select(User).where(User.id == session_row.user_id))
     if not user or not user.is_active:
-        clear_auth_cookies(response)
+        clear_auth_cookies(response, request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account inactive.")
 
     is_admin = user.role in {"admin", "super_admin"}
-    password_only = raw_refresh.startswith(_PASSWORD_ONLY_ADMIN_REFRESH_PREFIX)
-    if is_admin and settings.ADMIN_MFA_REQUIRED and password_only:
+    mfa_verified = bool(session_row.mfa_verified)
+    if is_admin and settings.ADMIN_MFA_REQUIRED and not mfa_verified:
         session_row.revoked_at = now
         await db.commit()
-        clear_auth_cookies(response)
+        clear_auth_cookies(response, request=request)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Sign in again to complete MFA.")
 
     session_row.revoked_at = now
-    new_raw = generate_opaque_token(32)
-    if password_only:
-        new_raw = _PASSWORD_ONLY_ADMIN_REFRESH_PREFIX + new_raw
+    new_raw = await _generate_unique_refresh_token(db)
+    new_session_id = uuid.uuid4()
     db.add(
         UserSession(
+            id=new_session_id,
             user_id=user.id,
             token_family=session_row.token_family,
             refresh_token_hash=hash_token(new_raw),
             user_agent=request.headers.get("User-Agent", "")[:250],
             ip_address=get_client_ip(request),
             expires_at=now + timedelta(seconds=settings.REFRESH_TOKEN_EXPIRE_SECONDS),
+            mfa_verified=mfa_verified,
         )
     )
-    mfa_verified = is_admin and not password_only
     access_jwt = create_jwt_token(
         subject=str(user.id),
         token_type="access",
         expires_seconds=settings.ACCESS_TOKEN_EXPIRE_SECONDS,
-        extra_claims={"role": user.role, "mfa_verified": mfa_verified},
+        extra_claims={"role": user.role, "mfa_verified": mfa_verified, "sid": str(new_session_id)},
     )
-    csrf = set_auth_cookies(response, access_jwt, new_raw)
+    csrf = set_auth_cookies(response, access_jwt, new_raw, request=request)
     await db.commit()
     return AuthResponse(user=UserPublic.model_validate(user), csrf_token=csrf)
 
@@ -573,14 +843,34 @@ async def logout(
     response: Response,
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    revoked = False
     raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
     if raw_refresh:
         tok_hash = hash_token(raw_refresh)
         session_row = await db.scalar(select(UserSession).where(UserSession.refresh_token_hash == tok_hash))
         if session_row and session_row.revoked_at is None:
-            session_row.revoked_at = datetime.now(timezone.utc)
-            await db.commit()
-    clear_auth_cookies(response)
+            session_row.revoked_at = now
+            revoked = True
+    raw_access = request.cookies.get(ACCESS_COOKIE_NAME)
+    if raw_access:
+        access_claims = decode_jwt_token(raw_access, expected_type="access")
+        sid_raw = access_claims.get("sid") if access_claims else None
+        if sid_raw:
+            try:
+                sid = uuid.UUID(sid_raw)
+                res = await db.execute(
+                    update(UserSession)
+                    .where(UserSession.id == sid, UserSession.revoked_at.is_(None))
+                    .values(revoked_at=now)
+                )
+                if res.rowcount:
+                    revoked = True
+            except ValueError:
+                pass
+    if revoked:
+        await db.commit()
+    clear_auth_cookies(response, request=request)
     return {"message": "Signed out safely."}
 
 

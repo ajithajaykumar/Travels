@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiRequest, ensureCsrfToken } from '../lib/api';
+import { apiRequest, clearCachedCsrfToken } from '../lib/api';
 import type { User } from '../types';
 
 interface AuthContextValue {
@@ -16,9 +16,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const refreshUser = useCallback(async (): Promise<User | null> => {
+  const refreshUser = useCallback(async (allowRefresh = true): Promise<User | null> => {
     try {
-      const me = await apiRequest<User>('/auth/me');
+      const me = await apiRequest<User>('/auth/me', {}, allowRefresh);
       setUser(me);
       return me;
     } catch {
@@ -29,9 +29,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
+    const isLoginPage = window.location.pathname === '/admin/login';
     (async () => {
-      await ensureCsrfToken().catch(() => null);
-      const me = await refreshUser();
+      const me = isLoginPage ? null : await refreshUser(true);
       if (active) {
         setUser(me);
         setLoading(false);
@@ -42,8 +42,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
+  useEffect(() => {
+    const onAuthRequired = () => {
+      clearCachedCsrfToken();
+      setUser(null);
+    };
+    window.addEventListener('kgr:auth-required', onAuthRequired);
+    return () => {
+      window.removeEventListener('kgr:auth-required', onAuthRequired);
+    };
+  }, []);
+
   const logout = useCallback(async () => {
-    await apiRequest('/auth/logout', { method: 'POST' }).catch(() => null);
+    await apiRequest('/auth/logout', { method: 'POST' }, false).catch(() => null);
+    clearCachedCsrfToken();
     setUser(null);
   }, []);
 

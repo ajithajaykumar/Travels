@@ -31,6 +31,17 @@
       font-size: 16px;
     }
   }
+
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  *::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 @layer utilities {
@@ -41,6 +52,14 @@
 
   .safe-pt {
     padding-top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  .subpage-navbar {
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+  }
+
+  .subpage-navbar-scrolled {
+    padding-top: max(0.625rem, env(safe-area-inset-top));
   }
 
   .safe-pb {

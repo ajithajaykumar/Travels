@@ -241,7 +241,7 @@ async def seed_database() -> dict[str, str]:
         drivers_data = [
             {
                 "full_name": "Karthik Sundaram",
-                "phone": "+91 97901 80498",
+                "phone": "+91 93853 94338",
                 "license_number": "TN-45-20160088421",
                 "languages": "Tamil, English",
                 "experience_years": 12,
@@ -249,7 +249,7 @@ async def seed_database() -> dict[str, str]:
             },
             {
                 "full_name": "Murugan Selvam",
-                "phone": "+91 97901 80498",
+                "phone": "+91 93853 94338",
                 "license_number": "TN-45-20170044912",
                 "languages": "Tamil, English, Hindi",
                 "experience_years": 10,
@@ -257,7 +257,7 @@ async def seed_database() -> dict[str, str]:
             },
             {
                 "full_name": "Aravind Natarajan",
-                "phone": "+91 97901 80498",
+                "phone": "+91 93853 94338",
                 "license_number": "TN-48-20150077203",
                 "languages": "Tamil, English",
                 "experience_years": 14,
@@ -286,15 +286,15 @@ async def seed_database() -> dict[str, str]:
                     "author_title": "Trichy Local Hourly Ride",
                     "rating": 5,
                     "title": "Very convenient Tata Bolt & Suzuki Tour S",
-                    "comment": "Needed a 4-seater cab for local errands across Srirangam and Thillai Nagar. Quick WhatsApp confirmation on 9790180498.",
+                    "comment": "Needed a 4-seater cab for local errands across Srirangam and Thillai Nagar. Quick booking and easy tracking on the website.",
                     "is_published": True,
                 },
                 {
                     "author_name": "Prakash Raj",
                     "author_title": "Trichy → Kodaikanal Outstation",
-                    "rating": 5,
+                    "rating": 4,
                     "title": "Smooth ghat driving & AC comfort",
-                    "comment": "Our Maruti Suzuki cab was spotless and the AC worked great throughout our weekend trip to Kodaikanal.",
+                    "comment": "Our Maruti Suzuki cab was clean and the AC worked well throughout our weekend trip to Kodaikanal.",
                     "is_published": True,
                 },
             ]
@@ -307,8 +307,8 @@ async def seed_database() -> dict[str, str]:
                 "key": "contact_info",
                 "category": "contact",
                 "value": {
-                    "phone": "+91 97901 80498",
-                    "whatsapp": "+919790180498",
+                    "phone": "+91 93853 94338",
+                    "whatsapp": "+919385394338",
                     "email": "bookings@kgrtravels.in",
                     "instagram": "https://instagram.com/kgrtravels.trichy",
                     "instagram_handle": "@kgrtravels.trichy",
@@ -367,7 +367,7 @@ async def seed_database() -> dict[str, str]:
                 admin = User(
                     email=settings.BOOTSTRAP_ADMIN_EMAIL.lower(),
                     full_name=settings.BOOTSTRAP_ADMIN_NAME,
-                    phone="+91 97901 80498",
+                    phone="+91 93853 94338",
                     password_hash=hash_password(settings.BOOTSTRAP_ADMIN_PASSWORD),
                     role="super_admin",
                     is_active=True,
@@ -388,8 +388,10 @@ async def seed_database() -> dict[str, str]:
 
 
 if __name__ == "__main__":
+    import sys
+
     result = asyncio.run(seed_database())
-    if result:
+    if result and "--print-secrets" in sys.argv:
         print("Bootstrapped Admin Account:")
         for k, v in result.items():
             print(f"  {k}: {v}")

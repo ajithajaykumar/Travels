@@ -3,22 +3,60 @@ import uuid
 from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from app.core.config import get_settings
 
 settings = get_settings()
 
-ALLOWED_MIME_TYPES = {"image/jpeg", "image/png", "image/webp"}
+ALLOWED_MIME_TYPES = {"image/jpeg": "JPEG", "image/png": "PNG"}
+ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png"}
 MAX_IMAGE_DIMENSION = 2400
+Image.MAX_IMAGE_PIXELS = 25_000_000
+
+
+def _validate_filename_extension(filename: str | None) -> str:
+    raw_name = Path(filename or "").name.strip().lower()
+    if not raw_name or "/" in (filename or "") or "\\" in (filename or ""):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid filename.")
+    # Reject double extensions such as evil.php.png or shell.svg.jpg
+    parts = raw_name.split(".")
+    if len(parts) != 2:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only single-extension .jpg, .jpeg, or .png images are permitted.",
+        )
+    ext = f".{parts[1]}"
+    if ext not in ALLOWED_EXTENSIONS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only JPG and PNG images are permitted.",
+        )
+    return ext
+
+
+def _matches_magic_bytes(raw: bytes, expected_format: str) -> bool:
+    if expected_format == "JPEG":
+        return raw.startswith(b"\xff\xd8\xff")
+    if expected_format == "PNG":
+        return raw.startswith(b"\x89PNG\r\n\x1a\n")
+    return False
 
 
 async def save_validated_image(upload: UploadFile) -> str:
-    """Validate image magic bytes + decode via Pillow, re-encode cleanly to WebP, strip EXIF."""
-    if upload.content_type not in ALLOWED_MIME_TYPES:
+    """Strictly allow JPG and PNG uploads, verify magic bytes + pixels, strip all metadata, and re-encode cleanly."""
+    expected_format = ALLOWED_MIME_TYPES.get((upload.content_type or "").lower())
+    if not expected_format:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Only JPEG, PNG, and WebP images are permitted.",
+            detail="Only JPG and PNG images are permitted.",
+        )
+
+    ext = _validate_filename_extension(upload.filename)
+    if (expected_format == "JPEG" and ext == ".png") or (expected_format == "PNG" and ext in {".jpg", ".jpeg"}):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File extension does not match image MIME type.",
         )
 
     raw = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
@@ -30,27 +68,49 @@ async def save_validated_image(upload: UploadFile) -> str:
             detail="Uploaded image exceeds the 5 MB size limit.",
         )
 
-    # Verify authentic image content (rejects SVG, HTML, polyglot scripts, disguised executables)
+    if not _matches_magic_bytes(raw, expected_format):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="File content does not match a valid JPG or PNG header.",
+        )
+
     try:
-        img = Image.open(io.BytesIO(raw))
-        img.verify()
-        img = Image.open(io.BytesIO(raw))
-        if img.format not in {"JPEG", "PNG", "WEBP"}:
-            raise HTTPException(status_code=400, detail="Unsupported image format.")
-    except (UnidentifiedImageError, OSError, SyntaxError):
+        probe = Image.open(io.BytesIO(raw))
+        probe.verify()
+        decoded = Image.open(io.BytesIO(raw))
+        decoded.load()
+        if decoded.format != expected_format:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Only JPG and PNG images are permitted.")
+    except HTTPException:
+        raise
+    except (UnidentifiedImageError, Image.DecompressionBombError, OSError, SyntaxError):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or corrupted image file.")
 
-    # Re-encode cleanly into WebP to neutralize any embedded EXIF/metadata payloads
-    rgb_img = img.convert("RGB")
-    rgb_img.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
+    # Apply orientation before dropping EXIF/XMP/ICC/text chunks cleanly via fresh pixel image
+    oriented = ImageOps.exif_transpose(decoded)
+    oriented.thumbnail((MAX_IMAGE_DIMENSION, MAX_IMAGE_DIMENSION), Image.Resampling.LANCZOS)
 
     upload_root = Path(settings.UPLOAD_DIR).resolve()
     upload_root.mkdir(parents=True, exist_ok=True)
-    safe_name = f"{uuid.uuid4().hex}.webp"
-    dest = (upload_root / safe_name).resolve()
 
-    if dest.parent != upload_root:
-        raise HTTPException(status_code=400, detail="Invalid destination path.")
+    if expected_format == "JPEG":
+        rgb = oriented.convert("RGB")
+        sanitized = Image.new("RGB", rgb.size)
+        sanitized.putdata(list(rgb.getdata()))
+        safe_name = f"{uuid.uuid4().hex}.jpg"
+        dest = (upload_root / safe_name).resolve()
+        if dest.parent != upload_root:
+            raise HTTPException(status_code=400, detail="Invalid destination path.")
+        sanitized.save(dest, format="JPEG", quality=88, optimize=True)
+    else:
+        target_mode = "RGBA" if "A" in oriented.getbands() else "RGB"
+        converted = oriented.convert(target_mode)
+        sanitized = Image.new(target_mode, converted.size)
+        sanitized.putdata(list(converted.getdata()))
+        safe_name = f"{uuid.uuid4().hex}.png"
+        dest = (upload_root / safe_name).resolve()
+        if dest.parent != upload_root:
+            raise HTTPException(status_code=400, detail="Invalid destination path.")
+        sanitized.save(dest, format="PNG", optimize=True)
 
-    rgb_img.save(dest, format="WEBP", quality=86, method=6)
     return f"/uploads/{safe_name}"

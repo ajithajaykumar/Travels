@@ -27,6 +27,7 @@ class User(Base):
     mfa_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     mfa_secret_encrypted: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     mfa_last_timestep: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    mfa_recovery_hashes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     failed_login_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -48,6 +49,7 @@ class UserSession(Base):
     ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    mfa_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     user: Mapped["User"] = relationship(back_populates="sessions")
@@ -67,3 +69,16 @@ class VerificationToken(Base):
     __table_args__ = (
         Index("ix_verification_user_purpose", "user_id", "purpose"),
     )
+
+
+class BookingLookupOtp(Base):
+    __tablename__ = "booking_lookup_otps"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    challenge_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    phone_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    otp_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

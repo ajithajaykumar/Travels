@@ -1,11 +1,10 @@
-import { ArrowLeft, ArrowRight, CalendarDays, Crosshair, MapPin, Phone, Zap } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, Crosshair, MapPin, X, Zap } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, apiRequest } from '../lib/api';
-import { rememberBooking, trackingPath } from '../lib/bookingHistory';
-import { formatMoney, getBookingPhone } from '../lib/format';
+import { rememberBooking } from '../lib/bookingHistory';
+import { formatMoney } from '../lib/format';
 import type { Destination, Vehicle } from '../types';
-import { BookingReferenceCard } from './BookingReferenceCard';
 import { PickupTimeField } from './PickupTimeField';
 
 const STEPS = ['Trip Details', 'Car and Fare', 'Request a Cab'];
@@ -62,15 +61,14 @@ function openInputPicker(event: MouseEvent<HTMLInputElement>) {
 }
 
 export function BookingSection({
-  vehicles, destinations, currency, bookingPhone, localMinimumHours, loading, prefill,
+  vehicles, destinations, currency, localMinimumHours, loading, prefill,
 }: BookingSectionProps) {
   const today = indiaDate.format(new Date());
-  const phone = getBookingPhone(bookingPhone);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusStep = useRef(false);
   const requestInFlight = useRef(false);
   const requestAttempt = useRef<{ details: string; id: string } | null>(null);
-  const [step, setStep] = useState<Step>(0);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tripType, setTripType] = useState<TripType>('one-way');
   const [pickup, setPickup] = useState('');
   const [destination, setDestination] = useState('');
@@ -82,11 +80,11 @@ export function BookingSection({
   const [vehicleId, setVehicleId] = useState('');
   const [cabin, setCabin] = useState('AC');
   const [error, setError] = useState('');
-  const [locating, setLocating] = useState(false);
+  const [locatingField, setLocatingField] = useState<'pickup' | 'destination' | null>(null);
   const [fareResult, setFareResult] = useState<{ request: string; fare: Fare | null } | null>(null);
   const [sendingRequest, setSendingRequest] = useState(false);
   const [requestError, setRequestError] = useState('');
-  const [bookingReference, setBookingReference] = useState('');
+  const [bookingSuccessOpen, setBookingSuccessOpen] = useState(false);
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -100,20 +98,33 @@ export function BookingSection({
       setTripType((current) => current === 'local' ? 'one-way' : current);
     }
     setError('');
-    setBookingReference('');
+    setBookingSuccessOpen(false);
     setRequestError('');
-    setStep(0);
-  }, [prefill]);
+    setSearchParams((prev) => {
+      if (!prev.has('step')) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete('step');
+      return next;
+    }, { replace: true });
+  }, [prefill, setSearchParams]);
+
+  const eligibleVehicles = vehicles.filter((vehicle) => vehicle.is_available && vehicle.passenger_capacity >= passengers);
+  const car = eligibleVehicles.find((vehicle) => vehicle.id === vehicleId);
+  const rawStep = Number(searchParams.get('step'));
+  const hasTripInputs = pickup.trim().length >= 3 && Boolean(travelDate) && Boolean(pickupTime);
+  const step: Step =
+    rawStep === 2 && hasTripInputs && Boolean(car)
+      ? 2
+      : rawStep >= 1 && hasTripInputs
+        ? 1
+        : 0;
 
   useEffect(() => {
     if (focusStep.current) {
       focusStep.current = false;
       heading.current?.focus();
     }
-  }, [step, bookingReference]);
-
-  const eligibleVehicles = vehicles.filter((vehicle) => vehicle.is_available && vehicle.passenger_capacity >= passengers);
-  const car = eligibleVehicles.find((vehicle) => vehicle.id === vehicleId);
+  }, [step]);
   const knownRoute = destinations.find((route) => route.name.toLowerCase() === destination.trim().toLowerCase());
   const local = tripType === 'local';
   const roundTrip = tripType === 'round-trip';
@@ -148,7 +159,15 @@ export function BookingSection({
     setError('');
     setRequestError('');
     focusStep.current = true;
-    setStep(next);
+    setSearchParams((prev) => {
+      const updated = new URLSearchParams(prev);
+      if (next === 0) {
+        updated.delete('step');
+      } else {
+        updated.set('step', String(next));
+      }
+      return updated;
+    });
   }
 
   function continueFromTrip(event: FormEvent<HTMLFormElement>) {
@@ -210,9 +229,24 @@ export function BookingSection({
         body: JSON.stringify({ ...details, request_id: requestAttempt.current.id }),
       });
       rememberBooking({ reference: receipt.booking_reference, travelDate });
-      focusStep.current = true;
-      setBookingReference(receipt.booking_reference);
       requestAttempt.current = null;
+      setPickup('');
+      setDestination('');
+      setTravelDate('');
+      setPickupTime('');
+      setReturnDate('');
+      setHours('');
+      setVehicleId('');
+      setCustomerName('');
+      setCustomerPhone('');
+      setCustomerEmail('');
+      setBookingSuccessOpen(true);
+      setSearchParams((prev) => {
+        if (!prev.has('step')) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete('step');
+        return next;
+      }, { replace: true });
     } catch (err) {
       setRequestError(err instanceof ApiError ? err.errors?.[0]?.message || err.detail : 'The request could not be sent. Please try again.');
     } finally {
@@ -221,12 +255,15 @@ export function BookingSection({
     }
   }
 
-  function useCurrentLocation() {
+  function useCurrentLocation(target: 'pickup' | 'destination') {
+    const fieldLabel = target === 'pickup' ? 'pickup' : 'destination';
     if (!navigator.geolocation) {
-      setError('Enter your pickup address or landmark.');
+      setError(`Enter your ${fieldLabel} address or landmark.`);
       return;
     }
-    setLocating(true);
+    const initialValue = target === 'pickup' ? pickup : destination;
+    const updateField = target === 'pickup' ? setPickup : setDestination;
+    setLocatingField(target);
     setError('');
     navigator.geolocation.getCurrentPosition(async ({ coords }) => {
       const { latitude, longitude } = coords;
@@ -239,13 +276,13 @@ export function BookingSection({
           address = data.display_name?.split(',').slice(0, 3).join(', ') || coordinates;
         }
       } catch {
-        // Coordinates still describe the pickup when the address lookup is unavailable.
+        // Coordinates still describe the location when reverse lookup is unavailable.
       }
-      setPickup((current) => current === pickup ? address : current);
-      setLocating(false);
+      updateField((current) => (current === initialValue ? address : current));
+      setLocatingField(null);
     }, () => {
-      setError('Location is unavailable. Enter your pickup address or landmark.');
-      setLocating(false);
+      setError(`Location is unavailable. Enter your ${fieldLabel} address or landmark.`);
+      setLocatingField(null);
     }, { timeout: 8000 });
   }
 
@@ -268,7 +305,7 @@ export function BookingSection({
             </li>
           ))}
         </ol>
-        <h3 ref={heading} tabIndex={-1} className={step === 0 ? 'sr-only' : 'mb-4 scroll-mt-24 text-lg font-bold text-slate-900 focus:outline-none'}>{bookingReference ? 'Request received' : STEPS[step]}</h3>
+        <h3 ref={heading} tabIndex={-1} className={step === 0 ? 'sr-only' : 'mb-4 scroll-mt-24 text-lg font-bold text-slate-900 focus:outline-none'}>{STEPS[step]}</h3>
 
         {step === 0 && (
           <form className="home-trip-form" onSubmit={continueFromTrip}>
@@ -293,8 +330,15 @@ export function BookingSection({
             <div className="home-trip-field">
               <label htmlFor="cab-pickup">From</label>
               <div className="home-input-wrap">
-                <button type="button" aria-label="Use current location" title="Use current location" disabled={locating} onClick={useCurrentLocation} className="home-pickup-location">
-                  {locating ? <Crosshair className="animate-spin" aria-hidden="true" /> : <MapPin aria-hidden="true" />}
+                <button
+                  type="button"
+                  aria-label="Use current location"
+                  title="Use current location"
+                  disabled={locatingField !== null}
+                  onClick={() => useCurrentLocation('pickup')}
+                  className="home-pickup-location"
+                >
+                  {locatingField === 'pickup' ? <Crosshair className="animate-spin" aria-hidden="true" /> : <MapPin aria-hidden="true" />}
                 </button>
                 <input id="cab-pickup" aria-label="Pickup location" list="cab-pickup-presets" value={pickup} onChange={(event) => setPickup(event.target.value)} required maxLength={255} placeholder="Pickup Location" className="home-field home-field-leading" />
               </div>
@@ -307,14 +351,23 @@ export function BookingSection({
                 <input type="number" min={1} max={24} value={hours} onChange={(event) => setHours(event.target.value)} placeholder={localMinimumHours ? `e.g. ${localMinimumHours}` : 'e.g. 4'} required className="home-field" />
               </label>
             ) : (
-              <label className="home-trip-field">
-                To
-                <span className="home-input-wrap">
-                  <MapPin className="home-field-icon" aria-hidden="true" />
-                  <input aria-label="Destination" list="cab-destination-presets" value={destination} onChange={(event) => setDestination(event.target.value)} required maxLength={255} placeholder="Destination" className="home-field home-field-leading" />
-                </span>
+              <div className="home-trip-field">
+                <label htmlFor="cab-destination">To</label>
+                <div className="home-input-wrap">
+                  <button
+                    type="button"
+                    aria-label="Use current drop-off location"
+                    title="Use current drop-off location"
+                    disabled={locatingField !== null}
+                    onClick={() => useCurrentLocation('destination')}
+                    className="home-pickup-location"
+                  >
+                    {locatingField === 'destination' ? <Crosshair className="animate-spin" aria-hidden="true" /> : <MapPin aria-hidden="true" />}
+                  </button>
+                  <input id="cab-destination" aria-label="Destination" list="cab-destination-presets" value={destination} onChange={(event) => setDestination(event.target.value)} required maxLength={255} placeholder="Destination" className="home-field home-field-leading" />
+                </div>
                 <datalist id="cab-destination-presets">{destinations.map((route) => <option key={route.id} value={route.name} />)}</datalist>
-              </label>
+              </div>
             )}
 
             <label className="home-trip-field">
@@ -383,9 +436,9 @@ export function BookingSection({
 
         {step === 2 && (
           <div className="space-y-4">
-            <p className="text-sm text-slate-700">{bookingReference
-              ? 'KGR Travels will call you to confirm availability and the final fare.'
-              : 'Review your trip and enter your contact details. KGR Travels will confirm availability and the final fare.'}</p>
+            <p className="text-sm text-slate-700">
+              Review your trip and enter your contact details. KGR Travels will confirm availability and the final fare.
+            </p>
             <dl className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
               <div className="min-w-0">
                 <dt className="font-semibold text-slate-600">{TRIP_TYPES.find(({ value }) => value === tripType)?.label}</dt>
@@ -405,46 +458,70 @@ export function BookingSection({
                 <dd className="text-slate-900">{farePending ? 'Checking estimate…' : fareLabel}</dd>
               </div>
             </dl>
-            {bookingReference ? (
-              <div className="space-y-3">
-                <BookingReferenceCard reference={bookingReference} />
-                <div className="flex flex-wrap gap-2">
-                  <Link to={trackingPath(bookingReference)} className={requestClass}>Track your request</Link>
-                  <Link to="/booking-history" className={requestClass}>Booking history</Link>
-                  <button type="button" onClick={() => { setBookingReference(''); goTo(0); }} className={backClass}>Plan another ride</button>
-                </div>
-                <p className="flex flex-wrap items-center gap-2 text-sm text-slate-700">
-                  <Phone className="h-4 w-4" aria-hidden="true" />
-                  <a href={phone.href} className="font-semibold text-blue-800 hover:underline" aria-label={`Call for booking enquiries at ${phone.display}`}>Call for booking enquiries · {phone.display}</a>
-                </p>
+            <form onSubmit={submitRequest} className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="text-sm font-semibold text-slate-700">
+                  Name
+                  <input autoComplete="name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} minLength={2} maxLength={120} required className={fieldClass} />
+                </label>
+                <label className="text-sm font-semibold text-slate-700">
+                  Mobile number
+                  <input type="tel" autoComplete="tel" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={32} required className={fieldClass} />
+                </label>
+                <label className="text-sm font-semibold text-slate-700">
+                  Email
+                  <input type="email" autoComplete="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} maxLength={254} required className={fieldClass} />
+                </label>
               </div>
-            ) : (
-              <form onSubmit={submitRequest} className="space-y-3">
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="text-sm font-semibold text-slate-700">
-                    Name
-                    <input autoComplete="name" value={customerName} onChange={(event) => setCustomerName(event.target.value)} minLength={2} maxLength={120} required className={fieldClass} />
-                  </label>
-                  <label className="text-sm font-semibold text-slate-700">
-                    Mobile number
-                    <input type="tel" autoComplete="tel" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={32} required className={fieldClass} />
-                  </label>
-                  <label className="text-sm font-semibold text-slate-700">
-                    Email for tracking
-                    <input type="email" autoComplete="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} maxLength={254} required className={fieldClass} />
-                  </label>
-                </div>
-                {!car && <p role="alert" className="text-sm font-medium text-rose-700">Go back to choose an available car.</p>}
-                {requestError && <p role="alert" className="text-sm font-medium text-rose-700">{requestError}</p>}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <button type="button" disabled={sendingRequest} onClick={() => goTo(1)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-                  <button type="submit" disabled={!car || sendingRequest} className={primaryClass}>{sendingRequest ? 'Sending request…' : 'Send cab request'}</button>
-                </div>
-              </form>
-            )}
+              {!car && <p role="alert" className="text-sm font-medium text-rose-700">Go back to choose an available car.</p>}
+              {requestError && <p role="alert" className="text-sm font-medium text-rose-700">{requestError}</p>}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button type="button" disabled={sendingRequest} onClick={() => goTo(1)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
+                <button type="submit" disabled={!car || sendingRequest} className={primaryClass}>{sendingRequest ? 'Sending request…' : 'Send cab request'}</button>
+              </div>
+            </form>
           </div>
         )}
       </div>
+
+      {bookingSuccessOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="booking-success-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div className="relative w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4 text-center">
+            <button
+              type="button"
+              onClick={() => setBookingSuccessOpen(false)}
+              aria-label="Close popup"
+              className="absolute right-3.5 top-3.5 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+              <CheckCircle2 className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <h3 id="booking-success-title" className="text-xl font-bold text-slate-900">
+              Booking sent to KGR Travels successfully
+            </h3>
+            <p className="text-sm text-slate-600">
+              To view your reference ID, booking details, and live tracking status, open the Track Booking page and enter your mobile number.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <Link to="/track" className={requestClass}>Track Booking</Link>
+              <button
+                type="button"
+                onClick={() => setBookingSuccessOpen(false)}
+                className={primaryClass}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -7,6 +7,36 @@ gsap.registerPlugin(ScrollTrigger);
 
 let activeLenis: Lenis | null = null;
 
+function getHeaderOffset(): number {
+  const header = document.querySelector('header');
+  if (!header) return 88;
+  const height = Math.round(header.getBoundingClientRect().height);
+  return Math.min(Math.max(height + 16, 72), 112);
+}
+
+export function scrollToSection(id: string, behavior: ScrollBehavior = 'smooth'): boolean {
+  const el = document.getElementById(id);
+  if (!el) return false;
+  const offset = getHeaderOffset();
+  const targetTop = Math.max(0, el.getBoundingClientRect().top + window.scrollY - offset);
+  if (activeLenis && !activeLenis.isStopped) {
+    activeLenis.resize();
+    activeLenis.scrollTo(targetTop, { immediate: behavior === 'auto' });
+    return true;
+  }
+  window.scrollTo({ top: targetTop, behavior });
+  return true;
+}
+
+export function scrollToTop(behavior: ScrollBehavior = 'smooth') {
+  if (activeLenis && !activeLenis.isStopped) {
+    activeLenis.resize();
+    activeLenis.scrollTo(0, { immediate: behavior === 'auto' });
+    return;
+  }
+  window.scrollTo({ top: 0, behavior });
+}
+
 export function pauseSmoothScroll() {
   const lenis = activeLenis;
   if (!lenis || lenis.isStopped) return;

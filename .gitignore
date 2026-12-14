@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+e2e/test-results/
+e2e/playwright-report/
+backups/
+backend/uploads/
+backend/logs/
+whatsapp-bridge/node_modules/
+whatsapp-bridge/auth_info/
+.env
+.env.*
+!.env.example

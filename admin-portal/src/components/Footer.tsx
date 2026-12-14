@@ -14,8 +14,8 @@ export function Footer() {
   const { data } = useSiteData();
   const contact = data?.contact;
   const brand = data?.content?.brand_name || 'KGR Travels';
-  const phoneHref = (contact?.phone || '+919790180498').replace(/[^+\d]/g, '') || '+919790180498';
-  const waNumber = (contact?.whatsapp || '+919790180498').replace(/[^0-9]/g, '');
+  const phoneHref = (contact?.phone || '+919385394338').replace(/[^+\d]/g, '') || '+919385394338';
+  const waNumber = (contact?.whatsapp || '+919385394338').replace(/[^0-9]/g, '');
   const emailHref = contact?.email || 'bookings@kgrtravels.in';
   const igHref = contact?.instagram || 'https://instagram.com/kgrtravels.trichy';
 

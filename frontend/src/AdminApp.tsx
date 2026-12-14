@@ -25,6 +25,7 @@ export function AdminRoutes() {
       <Routes>
         <Route index element={isAdmin ? <AdminDashboard /> : <Navigate to="/admin/login" replace />} />
         <Route path="login" element={isAdmin ? <Navigate to="/admin" replace /> : <AdminLoginPage />} />
+        <Route path=":module" element={isAdmin ? <AdminDashboard /> : <Navigate to="/admin/login" replace />} />
         <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
     </Suspense>

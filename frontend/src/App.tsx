@@ -9,12 +9,6 @@ import { HomePage } from './pages/HomePage';
 
 const TrackBookingPage = lazy(() => import('./pages/TrackBookingPage'));
 const BookingHistoryPage = lazy(() => import('./pages/BookingHistoryPage'));
-const CustomerDashboard = lazy(() => import('./pages/CustomerDashboard'));
-const LoginPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.LoginPage })));
-const RegisterPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.RegisterPage })));
-const VerifyEmailPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.VerifyEmailPage })));
-const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ForgotPasswordPage })));
-const ResetPasswordPage = lazy(() => import('./pages/AuthPages').then((m) => ({ default: m.ResetPasswordPage })));
 const AdminRoutes = lazy(() => import('./AdminApp').then((m) => ({ default: m.AdminRoutes })));
 
 function PageTransition({ children }: { children: React.ReactNode }) {
@@ -45,12 +39,6 @@ function AnimatedRoutes() {
           <Route path="/" element={<PageTransition><HomePage /></PageTransition>} />
           <Route path="/track" element={<PageTransition><TrackBookingPage /></PageTransition>} />
           <Route path="/booking-history" element={<PageTransition><BookingHistoryPage /></PageTransition>} />
-          <Route path="/login" element={<PageTransition><LoginPage /></PageTransition>} />
-          <Route path="/register" element={<PageTransition><RegisterPage /></PageTransition>} />
-          <Route path="/verify-email" element={<PageTransition><VerifyEmailPage /></PageTransition>} />
-          <Route path="/forgot-password" element={<PageTransition><ForgotPasswordPage /></PageTransition>} />
-          <Route path="/reset-password" element={<PageTransition><ResetPasswordPage /></PageTransition>} />
-          <Route path="/dashboard" element={<PageTransition><CustomerDashboard /></PageTransition>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>

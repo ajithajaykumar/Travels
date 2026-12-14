@@ -459,7 +459,7 @@ async def test_attack_vectors_sqli_xss_oversize_weak_pw_and_invalid_urls():
         # SQLi in admin status filter / booking lookup
         sqli_lookup = await client.post(
             "/api/v1/bookings/lookup",
-            json={"booking_reference": "AUR-2026' OR 1=1--", "customer_email": "victim@example.com"},
+            json={"booking_reference": "AUR-2026' OR 1=1--", "customer_phone": "+919790180498"},
             headers=csrf,
         )
         assert sqli_lookup.status_code == 404

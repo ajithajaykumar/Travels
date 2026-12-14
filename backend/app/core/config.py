@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     POSTGRES_OWNER_PASSWORD: str = ""
     POSTGRES_APP_USER: str = "aurelia_app"
     POSTGRES_APP_PASSWORD: str = ""
+    POSTGRES_SSLMODE: str = "prefer"
+    DB_STATEMENT_TIMEOUT_MS: int = 15000
     DATABASE_URL: str | None = None
     MIGRATION_DATABASE_URL: str | None = None
 
@@ -41,10 +43,15 @@ class Settings(BaseSettings):
     COOKIE_DOMAIN: str = ""
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    ALLOWED_HOSTS: str = "127.0.0.1,localhost,test,testserver"
+    TRUST_CF_CONNECTING_IP: bool = False
 
     REDIS_URL: str = ""
     RATE_LIMIT_LOGIN_PER_MIN: int = 5
     RATE_LIMIT_API_PER_MIN: int = 120
+    API_REQUEST_TIMEOUT_SECONDS: int = 30
+    BACKUP_ENCRYPTION_KEY: str = ""
+    SECURITY_LOG_FILE: str = ""
 
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
@@ -52,6 +59,15 @@ class Settings(BaseSettings):
     SMTP_PASSWORD: str = ""
     SMTP_FROM_EMAIL: str = "concierge@aurelia-motorcade.example"
     SMTP_USE_TLS: bool = True
+
+    WHATSAPP_CLOUD_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_TEMPLATE_BOOKING_REF: str = ""
+    WHATSAPP_DEFAULT_COUNTRY_CODE: str = "91"
+    ADMIN_WHATSAPP_NUMBER: str = "+919385394338"
+    WHATSAPP_BRIDGE_URL: str = ""
+    WHATSAPP_BRIDGE_SECRET: str = ""
+    FAST2SMS_API_KEY: str = ""
 
     FRONTEND_URL: str = "http://localhost:5173"
     UPLOAD_DIR: str = "/home/finstein-emp/Documents/travel/backend/uploads"
@@ -72,6 +88,25 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def allowed_host_list(self) -> List[str]:
+        return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
+
+    def production_security_warnings(self) -> List[str]:
+        warnings: List[str] = []
+        if self.ENVIRONMENT == "production":
+            if self.DEBUG:
+                warnings.append("DEBUG must be false in production")
+            if not self.COOKIE_SECURE:
+                warnings.append("COOKIE_SECURE should be true in production")
+            if not self.ADMIN_AUTH_REQUIRED:
+                warnings.append("ADMIN_AUTH_REQUIRED must be true in production")
+            if len(self.JWT_SECRET_KEY) < 32 or len(self.CSRF_SECRET_KEY) < 32:
+                warnings.append("JWT_SECRET_KEY and CSRF_SECRET_KEY must be >= 32 characters")
+            if self.POSTGRES_SSLMODE not in {"require", "verify-ca", "verify-full"}:
+                warnings.append("POSTGRES_SSLMODE should enforce TLS (require/verify-full) in production")
+        return warnings
 
     @property
     def async_database_url(self) -> str:

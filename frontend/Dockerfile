@@ -5,8 +5,9 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM nginx:1.27-alpine
-COPY --from=builder /app/dist /usr/share/nginx/html
-COPY nginx/nginx.conf /etc/nginx/conf.d/default.conf
-EXPOSE 80
+FROM nginxinc/nginx-unprivileged:1.27-alpine
+COPY --from=builder --chown=nginx:nginx /app/dist /usr/share/nginx/html
+COPY --chown=nginx:nginx nginx/nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 8080
+USER nginx
 CMD ["nginx", "-g", "daemon off;"]

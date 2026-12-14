@@ -9,12 +9,12 @@ export function Footer() {
   const contact = data?.contact;
   const brand = data?.content?.brand_name || 'KGR Travels';
   const phone = getBookingPhone(contact?.phone);
-  const waNumber = (contact?.whatsapp || '+919790180498').replace(/[^0-9]/g, '');
+  const waNumber = (contact?.whatsapp || '+919385394338').replace(/[^0-9]/g, '');
   const emailHref = contact?.email || 'bookings@kgrtravels.in';
   const igHref = contact?.instagram || 'https://instagram.com/kgrtravels.trichy';
 
   return (
-    <footer id="contact" className="border-t border-slate-200 bg-white pt-10 pb-8 safe-pb safe-px">
+    <footer id="contact" className="scroll-mt-24 border-t border-slate-200 bg-white pt-10 pb-8 safe-pb safe-px">
       <div className="mx-auto max-w-7xl space-y-6">
         <div className="rounded-2xl border border-slate-200 bg-slate-50 px-5 py-5 sm:px-7 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -71,7 +71,6 @@ export function Footer() {
           <div className="flex flex-wrap items-center gap-5 font-medium">
             <Link to="/booking-history" className="hover:text-blue-700">Booking History</Link>
             <Link to="/track" className="hover:text-blue-700">Track Booking</Link>
-            <Link to="/login" className="hover:text-blue-700">Customer Login</Link>
           </div>
         </div>
       </div>

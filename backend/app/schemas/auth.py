@@ -17,6 +17,10 @@ def validate_password_strength(v: str) -> str:
         raise ValueError(f"Password must be between {MIN_PASSWORD_LENGTH} and 128 characters")
     if not any(char.isupper() for char in v):
         raise ValueError("Password must contain at least one uppercase letter")
+    if not any(char.islower() for char in v):
+        raise ValueError("Password must contain at least one lowercase letter")
+    if not any(char.isdigit() for char in v):
+        raise ValueError("Password must contain at least one digit")
     if not any(not char.isalnum() and not char.isspace() for char in v):
         raise ValueError("Password must contain at least one special character")
     return v
@@ -48,6 +52,14 @@ class LoginRequest(StrictSchema):
 
 class MfaVerifyRequest(StrictSchema):
     code: str = Field(min_length=6, max_length=8, pattern=r"^\d{6}$")
+
+
+class MfaEnrollConfirmRequest(StrictSchema):
+    code: str = Field(min_length=6, max_length=8, pattern=r"^\d{6}$")
+
+
+class MfaRecoveryVerifyRequest(StrictSchema):
+    recovery_code: str = Field(min_length=8, max_length=24, pattern=r"^[A-Za-z0-9\-]+$")
 
 
 class ReauthRequest(StrictSchema):

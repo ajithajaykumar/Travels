@@ -9,7 +9,6 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  FileText,
   Globe,
   IndianRupee,
   MapPin,
@@ -32,13 +31,14 @@ import {
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { StatusBadge } from '../components/StatusBadge';
+import { ReauthModal } from '../components/admin/ReauthModal';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import type {
-  AuditLogItem,
   Booking,
   ContactInfo,
   Destination,
@@ -62,10 +62,23 @@ type AdminModule =
   | 'reviews'
   | 'contact'
   | 'content'
-  | 'notifications'
-  | 'audit'
   | 'admins'
   | 'settings';
+
+const VALID_MODULES = new Set<AdminModule>([
+  'analytics',
+  'bookings',
+  'customers',
+  'vehicles',
+  'drivers',
+  'destinations',
+  'pricing',
+  'reviews',
+  'contact',
+  'content',
+  'admins',
+  'settings',
+]);
 
 interface NavGroup {
   title: string;
@@ -83,7 +96,6 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: 'analytics', label: 'Command Center', subtitle: 'Live KPIs, revenue & trip activity', icon: BarChart3 },
       { id: 'bookings', label: 'Bookings', subtitle: 'Manage, edit & assign cabs', icon: CalendarCheck },
-      { id: 'notifications', label: 'Alerts', subtitle: 'System & trip notifications', icon: Bell },
     ],
   },
   {
@@ -107,7 +119,6 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: 'System',
     items: [
-      { id: 'audit', label: 'Audit Logs', subtitle: 'Immutable security & change trail', icon: FileText },
       { id: 'admins', label: 'Admin Accounts', subtitle: 'Manage staff & roles', icon: ShieldAlert },
       { id: 'settings', label: 'Settings', subtitle: 'Currency & cancellation policy', icon: Settings },
     ],
@@ -116,21 +127,19 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ALL_MODULES = NAV_GROUPS.flatMap((g) => g.items);
 
-const STATUS_COLORS: Record<string, string> = {
-  pending: 'bg-amber-500',
-  confirmed: 'bg-blue-600',
-  assigned: 'bg-indigo-600',
-  in_progress: 'bg-cyan-600',
-  completed: 'bg-emerald-600',
-  cancelled: 'bg-slate-400',
-  rejected: 'bg-rose-500',
-};
-
 export default function AdminDashboard() {
-  const { user, logout } = useAuth();
+  const { user, logout, setUser } = useAuth();
   const { reload: reloadSite } = useSiteData();
-  const [active, setActive] = useState<AdminModule>('analytics');
+  const { module: routeModule } = useParams<{ module?: string }>();
+  const navigate = useNavigate();
+  const active: AdminModule =
+    routeModule && VALID_MODULES.has(routeModule as AdminModule)
+      ? (routeModule as AdminModule)
+      : 'analytics';
+  const [sessionReady, setSessionReady] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const notificationsRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -152,7 +161,6 @@ export default function AdminDashboard() {
   const [contact, setContact] = useState<ContactInfo | null>(null);
   const [content, setContent] = useState<HomepageContent | null>(null);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [admins, setAdmins] = useState<User[]>([]);
   const [sysSettings, setSysSettings] = useState<{
     currency: string;
@@ -204,15 +212,58 @@ export default function AdminDashboard() {
   const [vehicleEditForm, setVehicleEditForm] = useState<Record<string, string | number | boolean>>({});
   const [editingDestId, setEditingDestId] = useState<string | null>(null);
   const [destEditForm, setDestEditForm] = useState<Record<string, string | number>>({});
+  const [editingPricingId, setEditingPricingId] = useState<string | null>(null);
+  const [pricingEditForm, setPricingEditForm] = useState<{
+    name: string;
+    multiplier: string;
+    min_hours: number;
+    night_surcharge_pct: string;
+    cancellation_window_hours: number;
+    is_active: boolean;
+  } | null>(null);
   const [newCompanyLocation, setNewCompanyLocation] = useState('');
+  const [reauthOpen, setReauthOpen] = useState(false);
+  const pendingReauthAction = useRef<(() => Promise<void> | void) | null>(null);
 
-  const handleApiError = (e: unknown) => {
-    if (e instanceof ApiError) {
-      setErr(e.errors?.[0]?.message || e.detail);
-    } else {
-      setErr('Operation failed.');
+  const goToModule = useCallback(
+    (id: AdminModule) => {
+      setMsg(null);
+      setSearchQuery('');
+      setSidebarOpen(false);
+      setNotificationsOpen(false);
+      navigate(id === 'analytics' ? '/admin' : `/admin/${id}`);
+    },
+    [navigate]
+  );
+
+  useEffect(() => {
+    if (routeModule && !VALID_MODULES.has(routeModule as AdminModule)) {
+      navigate('/admin', { replace: true });
     }
-  };
+  }, [routeModule, navigate]);
+
+  const handleApiError = useCallback(
+    (e: unknown, retryAction?: () => Promise<void> | void) => {
+      if (e instanceof ApiError) {
+        if (e.status === 401) {
+          setSessionReady(false);
+          setUser(null);
+          navigate('/admin/login', { replace: true });
+          return;
+        }
+        if (e.detail.includes('REAUTH_REQUIRED')) {
+          pendingReauthAction.current = retryAction || null;
+          setErr(null);
+          setReauthOpen(true);
+          return;
+        }
+        setErr(e.errors?.[0]?.message || e.detail);
+      } else {
+        setErr('Operation failed.');
+      }
+    },
+    [navigate, setUser]
+  );
 
   const loadModule = useCallback(
     async (mod: AdminModule) => {
@@ -261,15 +312,13 @@ export default function AdminDashboard() {
           setContact(await apiRequest<ContactInfo>('/admin/contact'));
         } else if (mod === 'content') {
           setContent(await apiRequest<HomepageContent>('/admin/content'));
-        } else if (mod === 'notifications') {
-          setNotifications(await apiRequest<NotificationItem[]>('/admin/notifications'));
-        } else if (mod === 'audit') {
-          const res = await apiRequest<{ items: AuditLogItem[] }>('/admin/audit-logs');
-          setAuditLogs(res.items);
         } else if (mod === 'admins') {
           setAdmins(await apiRequest<User[]>('/admin/admins'));
         } else if (mod === 'settings') {
           setSysSettings(await apiRequest('/admin/settings'));
+        }
+        if (loadId === latestLoad.current) {
+          setSessionReady(true);
         }
       } catch (e) {
         if (loadId === latestLoad.current) handleApiError(e);
@@ -277,12 +326,82 @@ export default function AdminDashboard() {
         if (loadId === latestLoad.current) setRefreshing(false);
       }
     },
-    [bookingStatusFilter, bookingFilters]
+    [bookingStatusFilter, bookingFilters, handleApiError]
   );
+
+  const notificationsLoaded = useRef(false);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const list = await apiRequest<NotificationItem[]>('/admin/notifications');
+      notificationsLoaded.current = true;
+      setNotifications(list);
+    } catch {
+      // Keep UI responsive if notification fetch fails transiently
+    }
+  }, []);
+
+  const markNotificationRead = async (id: string) => {
+    try {
+      await apiRequest(`/admin/notifications/${id}/read`, { method: 'POST' });
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, is_read: true } : n)));
+    } catch (e) {
+      handleApiError(e);
+    }
+  };
+
+  const openNotificationBooking = (n: NotificationItem) => {
+    if (!n.is_read) {
+      void markNotificationRead(n.id);
+    }
+    setNotificationsOpen(false);
+    const refMatch = `${n.title} ${n.message}`.match(/\b(?:KGR|AUR)-[A-Z0-9-]+\b/i);
+    const ref = refMatch ? refMatch[0].toUpperCase() : '';
+    setBookingStatusFilter('');
+    setBookingDate('');
+    setBookingSearch(ref);
+    setBookingFilters({ search: ref, travelDate: '' });
+    goToModule('bookings');
+  };
+
+  const markAllNotificationsRead = async () => {
+    const unread = notifications.filter((n) => !n.is_read);
+    if (unread.length === 0) return;
+    try {
+      await Promise.all(unread.map((n) => apiRequest(`/admin/notifications/${n.id}/read`, { method: 'POST' })));
+      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+    } catch (e) {
+      handleApiError(e);
+    }
+  };
 
   useEffect(() => {
     loadModule(active);
   }, [active, loadModule]);
+
+  useEffect(() => {
+    if (sessionReady && active !== 'analytics' && !notificationsLoaded.current) {
+      loadNotifications();
+    }
+  }, [sessionReady, active, loadNotifications]);
+
+  useEffect(() => {
+    if (!notificationsOpen) return;
+    const handleOutside = (event: MouseEvent) => {
+      if (notificationsRef.current && !notificationsRef.current.contains(event.target as Node)) {
+        setNotificationsOpen(false);
+      }
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotificationsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [notificationsOpen]);
 
   const updateBookingStatus = async (bookingId: string, status: string, driverId?: string, reason?: string) => {
     setMsg(null);
@@ -300,12 +419,44 @@ export default function AdminDashboard() {
   };
 
   const handleImageUpload = async (file: File, onUploaded: (url: string) => void) => {
+    setErr(null);
+    setMsg(null);
+    const lowerName = file.name.trim().toLowerCase();
+    const parts = lowerName.split('.');
+    const ext = parts.length === 2 ? `.${parts[1]}` : '';
+    const allowedMime = file.type === 'image/jpeg' || file.type === 'image/png';
+    const allowedExt = ext === '.jpg' || ext === '.jpeg' || ext === '.png';
+    if (!allowedMime || !allowedExt) {
+      setErr('Only single-extension JPG (.jpg, .jpeg) and PNG (.png) images are allowed.');
+      return;
+    }
+    if (file.size === 0 || file.size > 5 * 1024 * 1024) {
+      setErr('Image size must be between 1 byte and 5 MB.');
+      return;
+    }
+    const header = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+    const isJpeg = file.type === 'image/jpeg' && header.length >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+    const isPng =
+      file.type === 'image/png' &&
+      header.length >= 8 &&
+      header[0] === 0x89 &&
+      header[1] === 0x50 &&
+      header[2] === 0x4e &&
+      header[3] === 0x47 &&
+      header[4] === 0x0d &&
+      header[5] === 0x0a &&
+      header[6] === 0x1a &&
+      header[7] === 0x0a;
+    if (!isJpeg && !isPng) {
+      setErr('Invalid image file signature. Only authentic JPG and PNG files are allowed.');
+      return;
+    }
     const fd = new FormData();
     fd.append('file', file);
     try {
       const res = await apiRequest<{ url: string }>('/admin/uploads/image', { method: 'POST', body: fd });
       onUploaded(res.url);
-      setMsg('Image validated, re-encoded to WebP, and uploaded.');
+      setMsg('Image validated, sanitized (JPG/PNG), and uploaded.');
     } catch (e) {
       handleApiError(e);
     }
@@ -338,10 +489,18 @@ export default function AdminDashboard() {
     );
   }, [destinations, q]);
 
-  const statusBreakdown = (analytics?.status_breakdown as Record<string, number> | undefined) || {};
-  const totalBookingsCount = Number(analytics?.total_bookings || 0);
   const pendingCount = Number(analytics?.pending_bookings || 0);
-  const unreadCount = Number(analytics?.unread_notifications || 0);
+  const unreadCount = notifications.length > 0
+    ? notifications.filter((n) => !n.is_read).length
+    : Number(analytics?.unread_notifications || 0);
+
+  if (!sessionReady) {
+    return (
+      <div className="min-h-screen bg-slate-950 flex items-center justify-center text-sm font-semibold text-slate-200">
+        Verifying administrator session...
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-100/80 text-slate-900 flex">
@@ -372,11 +531,7 @@ export default function AdminDashboard() {
                   <button
                     key={id}
                     type="button"
-                    onClick={() => {
-                      setMsg(null);
-                      setSearchQuery('');
-                      setActive(id);
-                    }}
+                    onClick={() => goToModule(id)}
                     className={`w-full flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs font-semibold transition-all ${
                       isActive
                         ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-md shadow-blue-600/25'
@@ -390,11 +545,6 @@ export default function AdminDashboard() {
                     {id === 'bookings' && pendingCount > 0 && (
                       <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                         {pendingCount}
-                      </span>
-                    )}
-                    {id === 'notifications' && unreadCount > 0 && (
-                      <span className="rounded-full bg-blue-500/20 px-2 py-0.5 text-[10px] font-bold text-blue-300">
-                        {unreadCount}
                       </span>
                     )}
                   </button>
@@ -447,12 +597,7 @@ export default function AdminDashboard() {
                     <button
                       key={id}
                       type="button"
-                      onClick={() => {
-                        setMsg(null);
-                        setSearchQuery('');
-                        setActive(id);
-                        setSidebarOpen(false);
-                      }}
+                      onClick={() => goToModule(id)}
                       className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold ${
                         active === id
                           ? 'bg-blue-600 text-white'
@@ -505,7 +650,7 @@ export default function AdminDashboard() {
               <button
                 type="button"
                 onClick={() => {
-                  setActive('vehicles');
+                  goToModule('vehicles');
                   setShowAddVehicle(true);
                 }}
                 className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-xl bg-slate-900 px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 transition"
@@ -513,9 +658,126 @@ export default function AdminDashboard() {
                 <Plus className="h-3.5 w-3.5" /> Add Car
               </button>
 
+              <div ref={notificationsRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !notificationsOpen;
+                    setNotificationsOpen(next);
+                    if (next) loadNotifications();
+                  }}
+                  aria-label="Notifications"
+                  aria-expanded={notificationsOpen}
+                  title="Notifications"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700 transition"
+                >
+                  <Bell className="h-4 w-4" />
+                  {unreadCount > 0 && (
+                    <span
+                      aria-label={`${unreadCount} unread notifications`}
+                      className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-blue-600 px-1 text-[10px] font-bold text-white shadow-sm"
+                    >
+                      {unreadCount > 9 ? '9+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notificationsOpen && (
+                  <div
+                    role="region"
+                    aria-label="Notifications panel"
+                    className="absolute right-0 mt-2 w-80 sm:w-96 rounded-2xl border border-slate-200 bg-white shadow-2xl z-50 overflow-hidden"
+                  >
+                    <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-slate-900">Notifications</span>
+                        {unreadCount > 0 && (
+                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+                            {unreadCount} new
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={markAllNotificationsRead}
+                            className="text-[11px] font-semibold text-blue-700 hover:underline"
+                          >
+                            Mark all read
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setNotificationsOpen(false)}
+                          aria-label="Close notifications"
+                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                      {notifications.length === 0 ? (
+                        <p className="py-10 text-center text-xs text-slate-500">No notifications yet.</p>
+                      ) : (
+                        notifications.map((n) => (
+                          <div
+                            key={n.id}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openNotificationBooking(n)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                openNotificationBooking(n);
+                              }
+                            }}
+                            className={`p-3.5 cursor-pointer transition hover:bg-slate-100/80 ${n.is_read ? 'bg-white' : 'bg-blue-50/40'}`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <span
+                                  className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${
+                                    n.is_read ? 'bg-slate-300' : 'bg-blue-600'
+                                  }`}
+                                />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-900">{n.title}</p>
+                                  <p className="mt-0.5 text-xs text-slate-600">{n.message}</p>
+                                  <p className="mt-1 text-[10px] text-slate-400">
+                                    {new Date(n.created_at).toLocaleString()}
+                                  </p>
+                                </div>
+                              </div>
+                              {!n.is_read && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void markNotificationRead(n.id);
+                                  }}
+                                  className="shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  Mark read
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
-                onClick={() => loadModule(active)}
+                onClick={() => {
+                  loadModule(active);
+                  loadNotifications();
+                }}
                 aria-label="Refresh data"
                 title="Refresh"
                 className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700 transition"
@@ -574,7 +836,7 @@ export default function AdminDashboard() {
                     sub: 'All-time trip requests',
                     icon: CalendarCheck,
                     accent: 'from-blue-600 to-indigo-600',
-                    onClick: () => setActive('bookings'),
+                    onClick: () => goToModule('bookings'),
                   },
                   {
                     label: 'Pending Review',
@@ -584,7 +846,7 @@ export default function AdminDashboard() {
                     accent: 'from-amber-500 to-orange-600',
                     onClick: () => {
                       setBookingStatusFilter('pending');
-                      setActive('bookings');
+                      goToModule('bookings');
                     },
                   },
                   {
@@ -593,7 +855,7 @@ export default function AdminDashboard() {
                     sub: 'Confirmed & in progress',
                     icon: Activity,
                     accent: 'from-cyan-500 to-blue-600',
-                    onClick: () => setActive('bookings'),
+                    onClick: () => goToModule('bookings'),
                   },
                   {
                     label: 'Completed Revenue',
@@ -601,7 +863,7 @@ export default function AdminDashboard() {
                     sub: 'Authoritative INR total',
                     icon: IndianRupee,
                     accent: 'from-emerald-500 to-teal-600',
-                    onClick: () => setActive('bookings'),
+                    onClick: () => goToModule('bookings'),
                   },
                 ].map((kpi) => {
                   const Icon = kpi.icon;
@@ -631,158 +893,53 @@ export default function AdminDashboard() {
                 })}
               </div>
 
-              {/* Secondary Readiness Strip + Pipeline Chart */}
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="lg:col-span-7 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-5">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900">Trip Pipeline Distribution</h2>
-                      <p className="text-xs text-slate-500">Live booking breakdown across lifecycle stages</p>
-                    </div>
-                    <span className="rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                      {totalBookingsCount} total
-                    </span>
-                  </div>
-
-                  {/* Segmented Bar */}
-                  <div className="h-3.5 w-full overflow-hidden rounded-full bg-slate-100 flex">
-                    {Object.entries(statusBreakdown).map(([st, count]) => {
-                      const pct = totalBookingsCount > 0 ? (count / totalBookingsCount) * 100 : 0;
-                      if (pct <= 0) return null;
-                      return (
-                        <div
-                          key={st}
-                          style={{ width: `${pct}%` }}
-                          title={`${st}: ${count}`}
-                          className={`${STATUS_COLORS[st] || 'bg-blue-500'} h-full transition-all`}
-                        />
-                      );
-                    })}
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                    {['pending', 'confirmed', 'assigned', 'in_progress', 'completed', 'cancelled'].map((st) => {
-                      const cnt = statusBreakdown[st] || 0;
-                      return (
-                        <div key={st} className="rounded-xl border border-slate-100 bg-slate-50/70 p-3 flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className={`h-2.5 w-2.5 rounded-full ${STATUS_COLORS[st] || 'bg-slate-400'}`} />
-                            <span className="text-xs font-semibold capitalize text-slate-700">
-                              {st.replace('_', ' ')}
-                            </span>
-                          </div>
-                          <span className="text-sm font-bold text-slate-900">{cnt}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
+              {/* Recent Bookings */}
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-base font-bold text-slate-900">Recent Bookings</h2>
+                  <button
+                    type="button"
+                    onClick={() => goToModule('bookings')}
+                    className="text-xs font-semibold text-blue-700 hover:underline"
+                  >
+                    View all →
+                  </button>
                 </div>
-
-                <div className="lg:col-span-5 grid grid-cols-2 gap-4">
-                  {[
-                    { label: 'Customers', val: String(analytics.total_customers), icon: Users, mod: 'customers' as AdminModule },
-                    { label: 'Available Cars', val: String(analytics.available_vehicles), icon: Car, mod: 'vehicles' as AdminModule },
-                    { label: 'Ready Drivers', val: String(analytics.available_drivers), icon: UserCheck, mod: 'drivers' as AdminModule },
-                    { label: 'Unread Alerts', val: String(analytics.unread_notifications), icon: Bell, mod: 'notifications' as AdminModule },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.label}
-                        type="button"
-                        onClick={() => setActive(item.mod)}
-                        className="rounded-2xl border border-slate-200/80 bg-white p-5 text-left shadow-sm transition hover:border-blue-300 hover:shadow-md flex flex-col justify-between"
+                {bookings.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-500">No bookings yet.</p>
+                ) : (
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {bookings.slice(0, 6).map((b) => (
+                      <div
+                        key={b.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
-                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
-                          <Icon className="h-4 w-4" />
-                        </span>
-                        <div className="mt-4">
-                          <p className="text-2xl font-bold text-slate-900">{item.val}</p>
-                          <p className="text-xs font-medium text-slate-500">{item.label}</p>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] font-bold text-blue-700">{b.booking_reference}</span>
+                            <StatusBadge status={b.status} />
+                          </div>
+                          <p className="mt-1 text-sm font-bold text-slate-900 truncate">
+                            {b.customer_name} · {b.vehicle?.name || 'Cab'}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate">
+                            {b.pickup_location} → {b.destination_text} ({b.travel_date})
+                          </p>
                         </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Recent Bookings & Live Alerts Split */}
-              <div className="grid gap-6 lg:grid-cols-12">
-                <div className="lg:col-span-7 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base font-bold text-slate-900">Recent Bookings</h2>
-                    <button
-                      type="button"
-                      onClick={() => setActive('bookings')}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
-                    >
-                      View all →
-                    </button>
+                        <div className="text-right shrink-0">
+                          <p className="text-sm font-bold text-slate-900">{formatMoney(b.quoted_price, b.currency)}</p>
+                          <button
+                            type="button"
+                            onClick={() => goToModule('bookings')}
+                            className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                          >
+                            Manage
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  {bookings.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-slate-500">No bookings yet.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {bookings.slice(0, 4).map((b) => (
-                        <div
-                          key={b.id}
-                          className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 flex flex-wrap items-center justify-between gap-3"
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-[11px] font-bold text-blue-700">{b.booking_reference}</span>
-                              <StatusBadge status={b.status} />
-                            </div>
-                            <p className="mt-1 text-sm font-bold text-slate-900 truncate">
-                              {b.customer_name} · {b.vehicle?.name || 'Cab'}
-                            </p>
-                            <p className="text-xs text-slate-500 truncate">
-                              {b.pickup_location} → {b.destination_text} ({b.travel_date})
-                            </p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <p className="text-sm font-bold text-slate-900">{formatMoney(b.quoted_price, b.currency)}</p>
-                            <button
-                              type="button"
-                              onClick={() => setActive('bookings')}
-                              className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline"
-                            >
-                              Manage
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="lg:col-span-5 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h2 className="text-base font-bold text-slate-900">Recent Alerts</h2>
-                    <button
-                      type="button"
-                      onClick={() => setActive('notifications')}
-                      className="text-xs font-semibold text-blue-700 hover:underline"
-                    >
-                      View all →
-                    </button>
-                  </div>
-                  {notifications.length === 0 ? (
-                    <p className="py-8 text-center text-xs text-slate-500">All caught up.</p>
-                  ) : (
-                    <div className="space-y-2.5">
-                      {notifications.slice(0, 5).map((n) => (
-                        <div key={n.id} className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 space-y-0.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-bold text-slate-900 truncate">{n.title}</p>
-                            {!n.is_read && <span className="h-2 w-2 rounded-full bg-blue-600 shrink-0" />}
-                          </div>
-                          <p className="text-[11px] text-slate-600 line-clamp-2">{n.message}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -1058,11 +1215,16 @@ export default function AdminDashboard() {
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await apiRequest(`/admin/customers/${c.id}`, {
-                                      method: 'PATCH',
-                                      body: JSON.stringify({ is_active: !c.is_active }),
-                                    });
-                                    loadModule('customers');
+                                    try {
+                                      await apiRequest(`/admin/customers/${c.id}`, {
+                                        method: 'PATCH',
+                                        body: JSON.stringify({ is_active: !c.is_active }),
+                                      });
+                                      setMsg(`${c.full_name} ${c.is_active ? 'suspended' : 'activated'}.`);
+                                      loadModule('customers');
+                                    } catch (ex) {
+                                      handleApiError(ex);
+                                    }
                                   }}
                                   className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                                 >
@@ -1206,7 +1368,7 @@ export default function AdminDashboard() {
                     <div className="flex items-end">
                       <label className="h-10 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 text-xs font-semibold text-blue-700 cursor-pointer">
                         <Upload className="h-4 w-4" /> Upload Photo
-                        <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => {
+                        <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => {
                           const f = e.target.files?.[0];
                           if (f) handleImageUpload(f, (url) => setNewVehicle((v) => ({ ...v, image_url: url })));
                         }} />
@@ -1378,18 +1540,23 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={async () => {
-                                await apiRequest(`/admin/vehicles/${v.id}`, {
-                                  method: 'PUT',
-                                  body: JSON.stringify({
-                                    slug: v.slug, name: v.name, category: v.category, tagline: v.tagline,
-                                    passenger_capacity: v.passenger_capacity, luggage_capacity: v.luggage_capacity,
-                                    hourly_rate: v.hourly_rate, daily_rate: v.daily_rate, airport_flat_rate: v.airport_flat_rate,
-                                    per_km_rate: v.per_km_rate, is_available: !v.is_available, featured: v.featured,
-                                    image_url: v.image_url, gallery_urls: v.gallery_urls, specs: v.specs, sort_order: v.sort_order,
-                                  }),
-                                });
-                                loadModule('vehicles');
-                                reloadSite();
+                                try {
+                                  await apiRequest(`/admin/vehicles/${v.id}`, {
+                                    method: 'PUT',
+                                    body: JSON.stringify({
+                                      slug: v.slug, name: v.name, category: v.category, tagline: v.tagline,
+                                      passenger_capacity: v.passenger_capacity, luggage_capacity: v.luggage_capacity,
+                                      hourly_rate: v.hourly_rate, daily_rate: v.daily_rate, airport_flat_rate: v.airport_flat_rate,
+                                      per_km_rate: v.per_km_rate, is_available: !v.is_available, featured: v.featured,
+                                      image_url: v.image_url, gallery_urls: v.gallery_urls, specs: v.specs, sort_order: v.sort_order,
+                                    }),
+                                  });
+                                  setMsg(`${v.name} marked ${v.is_available ? 'booked' : 'available'}.`);
+                                  loadModule('vehicles');
+                                  reloadSite();
+                                } catch (ex) {
+                                  handleApiError(ex);
+                                }
                               }}
                               className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                             >
@@ -1452,8 +1619,13 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/admin/drivers/${d.id}`, { method: 'DELETE' });
-                        loadModule('drivers');
+                        try {
+                          await apiRequest(`/admin/drivers/${d.id}`, { method: 'DELETE' });
+                          setMsg(`Removed driver ${d.full_name}.`);
+                          loadModule('drivers');
+                        } catch (ex) {
+                          handleApiError(ex);
+                        }
                       }}
                       className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                     >
@@ -1484,9 +1656,25 @@ export default function AdminDashboard() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     try {
-                      await apiRequest('/admin/destinations', { method: 'POST', body: JSON.stringify(newDest) });
+                      const computedSlug =
+                        newDest.slug.trim() ||
+                        newDest.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                      await apiRequest('/admin/destinations', {
+                        method: 'POST',
+                        body: JSON.stringify({ ...newDest, slug: computedSlug }),
+                      });
                       setMsg('Route added.');
                       setShowAddDest(false);
+                      setNewDest({
+                        slug: '',
+                        name: '',
+                        region: '',
+                        distance_km: 140,
+                        estimated_duration: '2h 30m',
+                        starting_price: '2200',
+                        summary: '',
+                        image_url: '/images/india-route-agra.webp',
+                      });
                       loadModule('destinations');
                       reloadSite();
                     } catch (ex) {
@@ -1496,8 +1684,8 @@ export default function AdminDashboard() {
                   className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm grid gap-3 sm:grid-cols-3"
                 >
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Slug</label>
-                    <input required placeholder="e.g. trichy-thanjavur" value={newDest.slug} onChange={(e) => setNewDest({ ...newDest, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Slug (auto if blank)</label>
+                    <input placeholder="e.g. trichy-thanjavur" value={newDest.slug} onChange={(e) => setNewDest({ ...newDest, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-600">Route Name</label>
@@ -1518,6 +1706,26 @@ export default function AdminDashboard() {
                   <div>
                     <label className="mb-1 block text-[11px] font-semibold text-slate-600">Starting Fare (₹)</label>
                     <input required value={newDest.starting_price} onChange={(e) => setNewDest({ ...newDest, starting_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Summary</label>
+                    <input placeholder="Short route description shown on user website" value={newDest.summary} onChange={(e) => setNewDest({ ...newDest, summary: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Route Image URL</label>
+                    <input required placeholder="/images/..." value={newDest.image_url} onChange={(e) => setNewDest({ ...newDest, image_url: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  </div>
+                  <div className="flex items-end gap-2">
+                    <label className="h-10 flex-1 flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 text-xs font-semibold text-blue-700 cursor-pointer hover:bg-blue-50">
+                      <Upload className="h-4 w-4" /> Upload Photo
+                      <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) handleImageUpload(f, (url) => setNewDest((prev) => ({ ...prev, image_url: url })));
+                      }} />
+                    </label>
+                    {newDest.image_url && (
+                      <img src={newDest.image_url} alt="Route preview" className="h-10 w-16 rounded-lg border border-slate-200 object-cover shrink-0" />
+                    )}
                   </div>
                   <button type="submit" className="h-10 rounded-xl bg-blue-700 text-xs font-semibold text-white sm:col-span-3">
                     Save Route
@@ -1560,7 +1768,7 @@ export default function AdminDashboard() {
                                     estimated_duration: String(destEditForm.estimated_duration),
                                     starting_price: String(destEditForm.starting_price),
                                     summary: String(destEditForm.summary || ''),
-                                    image_url: d.image_url,
+                                    image_url: String(destEditForm.image_url || d.image_url),
                                     is_active: d.is_active,
                                     sort_order: d.sort_order,
                                   }),
@@ -1586,6 +1794,19 @@ export default function AdminDashboard() {
                             <div>
                               <label className="text-[10px] font-semibold text-slate-500">Duration</label>
                               <input required value={String(destEditForm.estimated_duration || '')} onChange={(e) => setDestEditForm({ ...destEditForm, estimated_duration: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                            </div>
+                            <div className="col-span-2 flex items-end gap-2">
+                              <div className="flex-1">
+                                <label className="text-[10px] font-semibold text-slate-500">Route Image URL</label>
+                                <input required value={String(destEditForm.image_url || '')} onChange={(e) => setDestEditForm({ ...destEditForm, image_url: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              </div>
+                              <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-blue-300 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100">
+                                <Upload className="h-3.5 w-3.5" /> Photo
+                                <input type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" className="hidden" onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleImageUpload(f, (url) => setDestEditForm((prev) => ({ ...prev, image_url: url })));
+                                }} />
+                              </label>
                             </div>
                             <div className="col-span-2">
                               <label className="text-[10px] font-semibold text-slate-500">Starting Fare (₹)</label>
@@ -1613,6 +1834,7 @@ export default function AdminDashboard() {
                                   estimated_duration: d.estimated_duration,
                                   starting_price: d.starting_price,
                                   summary: d.summary,
+                                  image_url: d.image_url,
                                 });
                               }}
                               className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
@@ -1622,9 +1844,14 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={async () => {
-                                await apiRequest(`/admin/destinations/${d.id}`, { method: 'DELETE' });
-                                loadModule('destinations');
-                                reloadSite();
+                                try {
+                                  await apiRequest(`/admin/destinations/${d.id}`, { method: 'DELETE' });
+                                  setMsg(`Deleted route ${d.name}.`);
+                                  loadModule('destinations');
+                                  reloadSite();
+                                } catch (ex) {
+                                  handleApiError(ex);
+                                }
                               }}
                               className="text-xs font-semibold text-rose-600 hover:underline"
                             >
@@ -1643,51 +1870,169 @@ export default function AdminDashboard() {
           {/* 7. PRICING RULES */}
           {active === 'pricing' && (
             <div className="grid gap-4 sm:grid-cols-2">
-              {pricing.map((rule) => (
-                <div key={rule.id} className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm flex flex-col justify-between gap-4">
-                  <div>
-                    <span className="inline-block rounded-md bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-blue-700">
-                      {rule.trip_type}
-                    </span>
-                    <h3 className="mt-2 text-lg font-bold text-slate-900">{rule.name}</h3>
-                    <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600">
-                      <div className="rounded-lg bg-slate-50 p-2.5">Multiplier: <strong>{rule.multiplier}x</strong></div>
-                      <div className="rounded-lg bg-slate-50 p-2.5">Min Hours: <strong>{rule.min_hours}h</strong></div>
-                      <div className="rounded-lg bg-slate-50 p-2.5">Night Fee: <strong>{rule.night_surcharge_pct}%</strong></div>
-                      <div className="rounded-lg bg-slate-50 p-2.5">Cancel Window: <strong>{rule.cancellation_window_hours}h</strong></div>
+              {pricing.map((rule) => {
+                const isEditingRule = editingPricingId === rule.id && pricingEditForm;
+                return (
+                  <div key={rule.id} className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm flex flex-col justify-between gap-4">
+                    <div>
+                      <span className="inline-block rounded-md bg-blue-50 px-2.5 py-0.5 text-[11px] font-bold uppercase text-blue-700">
+                        {rule.trip_type}
+                      </span>
+                      <h3 className="mt-2 text-lg font-bold text-slate-900">{rule.name}</h3>
+                      <div className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600">
+                        <div className="rounded-lg bg-slate-50 p-2.5">Multiplier: <strong>{rule.multiplier}x</strong></div>
+                        <div className="rounded-lg bg-slate-50 p-2.5">Min Hours: <strong>{rule.min_hours}h</strong></div>
+                        <div className="rounded-lg bg-slate-50 p-2.5">Night Fee: <strong>{rule.night_surcharge_pct}%</strong></div>
+                        <div className="rounded-lg bg-slate-50 p-2.5">Cancel Window: <strong>{rule.cancellation_window_hours}h</strong></div>
+                      </div>
                     </div>
+
+                    {isEditingRule ? (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const savePricing = async () => {
+                            try {
+                              await apiRequest(`/admin/pricing/${rule.id}`, {
+                                method: 'PUT',
+                                body: JSON.stringify(pricingEditForm),
+                              });
+                              setEditingPricingId(null);
+                              setPricingEditForm(null);
+                              setMsg(`Updated ${pricingEditForm.name}.`);
+                              loadModule('pricing');
+                              reloadSite();
+                            } catch (ex) {
+                              handleApiError(ex, savePricing);
+                            }
+                          };
+                          await savePricing();
+                        }}
+                        className="border-t border-slate-100 pt-3 grid gap-2 grid-cols-2 text-xs"
+                      >
+                        <div className="col-span-2">
+                          <label className="text-[10px] font-semibold text-slate-500">Rule Name</label>
+                          <input
+                            required
+                            value={pricingEditForm.name}
+                            onChange={(e) => setPricingEditForm({ ...pricingEditForm, name: e.target.value })}
+                            className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-500">Multiplier</label>
+                          <input
+                            required
+                            value={pricingEditForm.multiplier}
+                            onChange={(e) => setPricingEditForm({ ...pricingEditForm, multiplier: e.target.value })}
+                            className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-500">Min Hours</label>
+                          <input
+                            required
+                            type="number"
+                            min={1}
+                            max={72}
+                            value={pricingEditForm.min_hours}
+                            onChange={(e) => setPricingEditForm({ ...pricingEditForm, min_hours: Number(e.target.value) })}
+                            className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-500">Night Fee (%)</label>
+                          <input
+                            required
+                            value={pricingEditForm.night_surcharge_pct}
+                            onChange={(e) => setPricingEditForm({ ...pricingEditForm, night_surcharge_pct: e.target.value })}
+                            className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] font-semibold text-slate-500">Cancel Window (h)</label>
+                          <input
+                            required
+                            type="number"
+                            min={0}
+                            max={168}
+                            value={pricingEditForm.cancellation_window_hours}
+                            onChange={(e) =>
+                              setPricingEditForm({ ...pricingEditForm, cancellation_window_hours: Number(e.target.value) })
+                            }
+                            className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs"
+                          />
+                        </div>
+                        <div className="col-span-2 flex justify-end gap-1.5 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPricingId(null);
+                              setPricingEditForm(null);
+                            }}
+                            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600"
+                          >
+                            Cancel
+                          </button>
+                          <button type="submit" className="rounded-lg bg-blue-700 px-3.5 py-1.5 text-xs font-semibold text-white">
+                            Save Rule
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPricingId(rule.id);
+                            setPricingEditForm({
+                              name: rule.name,
+                              multiplier: String(rule.multiplier),
+                              min_hours: rule.min_hours,
+                              night_surcharge_pct: String(rule.night_surcharge_pct),
+                              cancellation_window_hours: rule.cancellation_window_hours,
+                              is_active: rule.is_active,
+                            });
+                          }}
+                          className="inline-flex h-10 items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" /> Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await apiRequest(`/admin/pricing/${rule.id}`, {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                  name: rule.name,
+                                  multiplier: rule.multiplier,
+                                  min_hours: rule.min_hours,
+                                  night_surcharge_pct: rule.night_surcharge_pct,
+                                  cancellation_window_hours: rule.cancellation_window_hours,
+                                  is_active: !rule.is_active,
+                                }),
+                              });
+                              setMsg('Pricing rule updated.');
+                              loadModule('pricing');
+                              reloadSite();
+                            } catch (ex) {
+                              handleApiError(ex);
+                            }
+                          }}
+                          className={`flex-1 h-10 rounded-xl text-xs font-semibold transition ${
+                            rule.is_active
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200'
+                          }`}
+                        >
+                          {rule.is_active ? 'Active — Click to Disable' : 'Inactive — Click to Enable'}
+                        </button>
+                      </div>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await apiRequest(`/admin/pricing/${rule.id}`, {
-                          method: 'PUT',
-                          body: JSON.stringify({
-                            name: rule.name,
-                            multiplier: rule.multiplier,
-                            min_hours: rule.min_hours,
-                            night_surcharge_pct: rule.night_surcharge_pct,
-                            cancellation_window_hours: rule.cancellation_window_hours,
-                            is_active: !rule.is_active,
-                          }),
-                        });
-                        setMsg('Pricing rule updated.');
-                        loadModule('pricing');
-                      } catch (ex) {
-                        handleApiError(ex);
-                      }
-                    }}
-                    className={`h-10 rounded-xl text-xs font-semibold transition ${
-                      rule.is_active
-                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
-                        : 'bg-slate-100 text-slate-700 border border-slate-200 hover:bg-slate-200'
-                    }`}
-                  >
-                    {rule.is_active ? 'Active — Click to Disable' : 'Inactive — Click to Enable'}
-                  </button>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -1711,12 +2056,17 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/admin/reviews/${r.id}`, {
-                          method: 'PATCH',
-                          body: JSON.stringify({ is_published: !r.is_published }),
-                        });
-                        loadModule('reviews');
-                        reloadSite();
+                        try {
+                          await apiRequest(`/admin/reviews/${r.id}`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ is_published: !r.is_published }),
+                          });
+                          setMsg(`Review ${r.is_published ? 'unpublished' : 'published'}.`);
+                          loadModule('reviews');
+                          reloadSite();
+                        } catch (ex) {
+                          handleApiError(ex);
+                        }
                       }}
                       className="flex-1 rounded-xl border border-slate-200 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
@@ -1725,9 +2075,14 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiRequest(`/admin/reviews/${r.id}`, { method: 'DELETE' });
-                        loadModule('reviews');
-                        reloadSite();
+                        try {
+                          await apiRequest(`/admin/reviews/${r.id}`, { method: 'DELETE' });
+                          setMsg('Review deleted.');
+                          loadModule('reviews');
+                          reloadSite();
+                        } catch (ex) {
+                          handleApiError(ex);
+                        }
                       }}
                       className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
                     >
@@ -1898,66 +2253,7 @@ export default function AdminDashboard() {
             </form>
           )}
 
-          {/* 11. NOTIFICATIONS */}
-          {active === 'notifications' && (
-            <div className="space-y-3">
-              {notifications.map((n) => (
-                <div key={n.id} className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm flex items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <span className={`mt-1 h-2.5 w-2.5 rounded-full shrink-0 ${n.is_read ? 'bg-slate-300' : 'bg-blue-600'}`} />
-                    <div>
-                      <p className="text-sm font-bold text-slate-900">{n.title}</p>
-                      <p className="text-xs text-slate-600 mt-0.5">{n.message}</p>
-                    </div>
-                  </div>
-                  {!n.is_read && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiRequest(`/admin/notifications/${n.id}/read`, { method: 'POST' });
-                        loadModule('notifications');
-                      }}
-                      className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
-                    >
-                      Mark Read
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* 12. AUDIT LOGS */}
-          {active === 'audit' && (
-            <div className="rounded-2xl border border-slate-200/80 bg-white shadow-sm overflow-hidden">
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200 bg-slate-50 uppercase text-slate-500">
-                    <tr>
-                      <th className="p-3.5">Time</th>
-                      <th className="p-3.5">Action</th>
-                      <th className="p-3.5">Actor</th>
-                      <th className="p-3.5">Resource</th>
-                      <th className="p-3.5">IP</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {auditLogs.map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50/60">
-                        <td className="p-3.5 text-slate-500 whitespace-nowrap">{new Date(log.created_at).toLocaleString()}</td>
-                        <td className="p-3.5 text-blue-700 font-semibold">{log.action}</td>
-                        <td className="p-3.5 text-slate-800">{log.actor_email || 'Guest'}</td>
-                        <td className="p-3.5 text-slate-500">{log.resource_type}</td>
-                        <td className="p-3.5 text-slate-500">{log.ip_address}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* 13. ADMIN ACCOUNTS */}
+          {/* 11. ADMIN ACCOUNTS */}
           {active === 'admins' && (
             <div className="space-y-6">
               {createdTotpUri && (
@@ -1968,17 +2264,20 @@ export default function AdminDashboard() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  try {
-                    const res = await apiRequest<{ totp_provisioning_uri: string }>('/admin/admins', {
-                      method: 'POST',
-                      body: JSON.stringify(newAdmin),
-                    });
-                    setCreatedTotpUri(res.totp_provisioning_uri);
-                    setMsg('Admin created.');
-                    loadModule('admins');
-                  } catch (ex) {
-                    handleApiError(ex);
-                  }
+                  const createAdmin = async () => {
+                    try {
+                      const res = await apiRequest<{ totp_provisioning_uri: string }>('/admin/admins', {
+                        method: 'POST',
+                        body: JSON.stringify(newAdmin),
+                      });
+                      setCreatedTotpUri(res.totp_provisioning_uri);
+                      setMsg('Admin created.');
+                      loadModule('admins');
+                    } catch (ex) {
+                      handleApiError(ex, createAdmin);
+                    }
+                  };
+                  await createAdmin();
                 }}
                 className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm grid gap-3 sm:grid-cols-2"
               >
@@ -2005,15 +2304,18 @@ export default function AdminDashboard() {
                       <button
                         type="button"
                         onClick={async () => {
-                          try {
-                            await apiRequest(`/admin/admins/${a.id}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ is_active: !a.is_active }),
-                            });
-                            loadModule('admins');
-                          } catch (ex) {
-                            handleApiError(ex);
-                          }
+                          const toggleAdmin = async () => {
+                            try {
+                              await apiRequest(`/admin/admins/${a.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ is_active: !a.is_active }),
+                              });
+                              loadModule('admins');
+                            } catch (ex) {
+                              handleApiError(ex, toggleAdmin);
+                            }
+                          };
+                          await toggleAdmin();
                         }}
                         className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700"
                       >
@@ -2031,13 +2333,16 @@ export default function AdminDashboard() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                try {
-                  await apiRequest('/admin/settings', { method: 'PUT', body: JSON.stringify(sysSettings) });
-                  setMsg('System settings saved.');
-                  reloadSite();
-                } catch (ex) {
-                  handleApiError(ex);
-                }
+                const saveSettings = async () => {
+                  try {
+                    await apiRequest('/admin/settings', { method: 'PUT', body: JSON.stringify(sysSettings) });
+                    setMsg('System settings saved.');
+                    reloadSite();
+                  } catch (ex) {
+                    handleApiError(ex, saveSettings);
+                  }
+                };
+                await saveSettings();
               }}
               className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4 max-w-2xl"
             >
@@ -2229,6 +2534,18 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+      <ReauthModal
+        open={reauthOpen}
+        onClose={() => {
+          setReauthOpen(false);
+          pendingReauthAction.current = null;
+        }}
+        onVerified={() => {
+          const action = pendingReauthAction.current;
+          pendingReauthAction.current = null;
+          if (action) void action();
+        }}
+      />
     </div>
   );
 }

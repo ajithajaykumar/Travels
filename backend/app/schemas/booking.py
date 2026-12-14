@@ -85,6 +85,7 @@ class CabRequestCreate(BookingCreateRequest):
 
 class CabRequestReceipt(BaseModel):
     booking_reference: str
+    mobile_dispatch_status: str = "not_configured"
 
 
 class BookingCancelRequest(StrictSchema):
@@ -93,7 +94,34 @@ class BookingCancelRequest(StrictSchema):
 
 class BookingLookupRequest(StrictSchema):
     booking_reference: str = Field(min_length=6, max_length=32)
-    customer_email: EmailStr
+    customer_phone: str = Field(min_length=6, max_length=32)
+
+
+class BookingPhoneOtpRequest(StrictSchema):
+    customer_phone: str = Field(min_length=8, max_length=32)
+
+
+class BookingPhoneOtpChallengeOut(BaseModel):
+    challenge_id: str
+    expires_in_seconds: int = 300
+    message: str
+
+
+class BookingPhoneLookupRequest(StrictSchema):
+    customer_phone: str = Field(min_length=8, max_length=32)
+    challenge_id: str = Field(min_length=16, max_length=128)
+    otp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class BookingReferenceSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    booking_reference: str
+    travel_date: date
+    pickup_time: time
+    trip_type: str
+    status: str
+    created_at: datetime
 
 
 class BookingReferenceRecoveryRequest(StrictSchema):
@@ -135,6 +163,7 @@ class DriverSummaryOut(BaseModel):
 
     id: UUID
     full_name: str
+    phone: str
     languages: str
     experience_years: int
     status: str
@@ -194,6 +223,38 @@ class BookingOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     vehicle: Optional[VehicleOut] = None
+    driver: Optional[DriverSummaryOut] = None
+    status_history: list[StatusHistoryOut] = []
+
+
+class PublicVehicleSummaryOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    category: str
+    image_url: str
+
+
+class PublicBookingLookupOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    booking_reference: str
+    trip_type: str
+    pickup_location: str
+    destination_text: str
+    travel_date: date
+    return_date: Optional[date]
+    pickup_time: time
+    passengers: int
+    quoted_price: Decimal | None
+    currency: str
+    status: str
+    rejection_reason: Optional[str]
+    cancellation_reason: Optional[str]
+    created_at: datetime
+    updated_at: datetime
+    vehicle: Optional[PublicVehicleSummaryOut] = None
     driver: Optional[DriverSummaryOut] = None
     status_history: list[StatusHistoryOut] = []
 

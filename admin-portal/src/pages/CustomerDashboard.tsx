@@ -430,7 +430,7 @@ export default function CustomerDashboard() {
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
               <a
-                href={`tel:${(contact?.phone || '+919790180498').replace(/[^+\d]/g, '')}`}
+                href={`tel:${(contact?.phone || '+919385394338').replace(/[^+\d]/g, '')}`}
                 aria-label="Call Support"
                 title="Call Support"
                 className="rounded-xl bg-blue-700 px-5 py-3 text-sm font-semibold text-white"
@@ -438,7 +438,7 @@ export default function CustomerDashboard() {
                 Call Support
               </a>
               <a
-                href={`https://wa.me/${(contact?.whatsapp || '+919790180498').replace(/[^0-9]/g, '')}`}
+                href={`https://wa.me/${(contact?.whatsapp || '+919385394338').replace(/[^0-9]/g, '')}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white"

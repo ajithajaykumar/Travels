@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
 
@@ -14,7 +15,7 @@ from app.core.security import (
     verify_csrf_token,
 )
 from app.db.session import get_db
-from app.models import User
+from app.models import User, UserSession
 
 settings = get_settings()
 
@@ -42,7 +43,19 @@ async def get_optional_user(
         return None
     try:
         user_id = UUID(payload["sub"])
-    except (ValueError, KeyError):
+        session_id = UUID(payload["sid"])
+    except (ValueError, KeyError, TypeError):
+        return None
+    now = datetime.now(timezone.utc)
+    active_session = await db.scalar(
+        select(UserSession).where(
+            UserSession.id == session_id,
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+            UserSession.expires_at > now,
+        )
+    )
+    if not active_session:
         return None
     user = await db.scalar(select(User).where(User.id == user_id))
     if not user or not user.is_active:

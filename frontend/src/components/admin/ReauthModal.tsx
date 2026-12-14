@@ -22,7 +22,10 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
     try {
       await apiRequest('/auth/admin-reauth', {
         method: 'POST',
-        body: JSON.stringify({ password, totp_code: totpCode }),
+        body: JSON.stringify({
+          password,
+          ...(totpCode.trim() ? { totp_code: totpCode.trim() } : {}),
+        }),
       });
       setPassword('');
       setTotpCode('');
@@ -41,7 +44,7 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
         <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Security Check</p>
         <h3 className="text-xl font-bold text-slate-900">Confirm Administrator Identity</h3>
         <p className="text-xs text-slate-600">
-          This sensitive action requires your password and 6-digit TOTP MFA code.
+          Enter your admin password to authorize this sensitive change.
         </p>
         {error && <p className="text-xs text-rose-600">{error}</p>}
         <form onSubmit={submit} className="space-y-3">
@@ -58,8 +61,7 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
             inputMode="numeric"
             pattern="\d{6}"
             maxLength={6}
-            required
-            placeholder="6-Digit MFA Code"
+            placeholder="6-Digit MFA Code (only if MFA enabled)"
             value={totpCode}
             onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
             className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"

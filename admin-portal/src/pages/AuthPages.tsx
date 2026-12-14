@@ -370,35 +370,51 @@ export function ResetPasswordPage() {
 }
 
 export function AdminLoginPage() {
-  const { setUser } = useAuth();
+  const { setUser, refreshUser } = useAuth();
   const navigate = useNavigate();
   const [params] = useSearchParams();
 
   const [step, setStep] = useState<'credentials' | 'mfa'>(params.get('mfa') === '1' ? 'mfa' : 'credentials');
+  const [useRecovery, setUseRecovery] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const verifyServerSessionAndEnter = async () => {
+    const verified = await refreshUser();
+    if (!verified || (verified.role !== 'admin' && verified.role !== 'super_admin')) {
+      setUser(null);
+      setError('Server session verification failed. Please sign in with valid credentials.');
+      return;
+    }
+    await apiRequest('/admin/analytics', {}, false);
+    navigate('/admin', { replace: true });
+  };
 
   const handleCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || !password) {
+      setError('Enter a valid administrator email and password.');
+      return;
+    }
     setLoading(true);
     try {
       const res = await apiRequest<{ user: User | null; mfa_required: boolean }>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: trimmedEmail, password }),
       });
       if (res.mfa_required) {
         setStep('mfa');
-      } else if (res.user?.role === 'admin' || res.user?.role === 'super_admin') {
-        setUser(res.user);
-        navigate('/admin', { replace: true });
       } else {
-        setError('This login is restricted to administrators.');
+        await verifyServerSessionAndEnter();
       }
     } catch (err) {
+      setUser(null);
       setError(err instanceof ApiError ? err.detail : 'Authentication failed.');
     } finally {
       setLoading(false);
@@ -408,17 +424,41 @@ export function AdminLoginPage() {
   const handleMfa = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (useRecovery) {
+      const cleaned = recoveryCode.trim();
+      if (!/^[A-Za-z0-9-]{8,24}$/.test(cleaned)) {
+        setError('Enter a valid backup recovery code.');
+        return;
+      }
+      setLoading(true);
+      try {
+        await apiRequest<{ user: User | null }>('/auth/mfa-recover', {
+          method: 'POST',
+          body: JSON.stringify({ recovery_code: cleaned }),
+        });
+        await verifyServerSessionAndEnter();
+      } catch (err) {
+        setUser(null);
+        setError(err instanceof ApiError ? err.detail : 'Invalid MFA recovery code.');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    if (!/^\d{6}$/.test(totpCode.trim())) {
+      setError('Enter a valid 6-digit verification code.');
+      return;
+    }
     setLoading(true);
     try {
-      const res = await apiRequest<{ user: User | null }>('/auth/mfa-verify', {
+      await apiRequest<{ user: User | null }>('/auth/mfa-verify', {
         method: 'POST',
-        body: JSON.stringify({ code: totpCode }),
+        body: JSON.stringify({ code: totpCode.trim() }),
       });
-      if (res.user) {
-        setUser(res.user);
-        navigate('/admin');
-      }
+      await verifyServerSessionAndEnter();
     } catch (err) {
+      setUser(null);
       setError(err instanceof ApiError ? err.detail : 'Invalid MFA code.');
     } finally {
       setLoading(false);
@@ -483,28 +523,54 @@ export function AdminLoginPage() {
         ) : (
           <form onSubmit={handleMfa} className="space-y-4">
             <p className="text-xs text-slate-600">
-              Enter the 6-digit TOTP verification code from your authenticator app.
+              {useRecovery
+                ? 'Enter one of your single-use administrator backup recovery codes.'
+                : 'Enter the 6-digit TOTP verification code from your authenticator app.'}
             </p>
-            <input
-              type="text"
-              inputMode="numeric"
-              pattern="\d{6}"
-              maxLength={6}
-              aria-label="Authenticator code"
-              autoComplete="one-time-code"
-              required
-              autoFocus
-              value={totpCode}
-              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
-              placeholder="000000"
-              className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-2xl font-bold tracking-[0.4em] text-slate-900 focus:border-blue-600 focus:outline-none"
-            />
+            {useRecovery ? (
+              <input
+                type="text"
+                maxLength={24}
+                aria-label="Backup recovery code"
+                required
+                autoFocus
+                value={recoveryCode}
+                onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                placeholder="XXXX-XXXX"
+                className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 text-center font-mono text-lg font-bold tracking-widest text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            ) : (
+              <input
+                type="text"
+                inputMode="numeric"
+                pattern="\d{6}"
+                maxLength={6}
+                aria-label="Authenticator code"
+                autoComplete="one-time-code"
+                required
+                autoFocus
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="000000"
+                className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-2xl font-bold tracking-[0.4em] text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            )}
             <button
               type="submit"
               disabled={loading}
               className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
             >
               {loading ? 'Authorizing...' : 'Verify & Open Admin'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setUseRecovery((prev) => !prev);
+              }}
+              className="w-full text-center text-xs font-semibold text-blue-700 hover:underline"
+            >
+              {useRecovery ? 'Use authenticator app code instead' : 'Lost authenticator? Use backup recovery code'}
             </button>
           </form>
         )}

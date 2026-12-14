@@ -1,16 +1,17 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 from uuid import UUID
 
 import pyotp
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import require_admin, require_admin_reauth, require_super_admin
-from app.core.security import encrypt_mfa_secret, generate_totp_secret, hash_password
+from app.core.logging import log_security_event
+from app.core.security import encrypt_mfa_secret, generate_mfa_recovery_codes, generate_totp_secret, hash_password
 from app.db.session import get_db
 from app.models import (
     AuditLog,
@@ -23,6 +24,7 @@ from app.models import (
     Review,
     SiteSetting,
     User,
+    UserSession,
     Vehicle,
 )
 from app.schemas.admin import (
@@ -45,9 +47,10 @@ from app.schemas.admin import (
     VehicleUpsertRequest,
 )
 from app.schemas.auth import UserPublic
-from app.schemas.booking import BookingOut, DestinationOut, ReviewOut, VehicleOut
+from app.schemas.booking import BookingOut, BookingStatus, DestinationOut, ReviewOut, VehicleOut
 from app.services.audit import log_audit, notify
 from app.services.email import send_email
+from app.services.messaging import send_booking_status_whatsapp
 from app.services.pricing import ALLOWED_STATUS_TRANSITIONS
 from app.services.storage import save_validated_image
 
@@ -102,7 +105,7 @@ async def get_analytics(
 # ---------------------------------------------------------------------------
 @router.get("/bookings")
 async def admin_list_bookings(
-    status_filter: Optional[str] = Query(default=None, alias="status"),
+    status_filter: Optional[BookingStatus] = Query(default=None, alias="status"),
     search: str = Query(default="", max_length=255),
     travel_date: date | None = Query(default=None),
     page: int = Query(default=1, ge=1, le=500),
@@ -248,6 +251,20 @@ async def admin_update_booking_status(
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
         .where(Booking.id == booking.id)
     )
+    if updated:
+        await send_booking_status_whatsapp(
+            customer_phone=updated.customer_phone,
+            customer_name=updated.customer_name,
+            booking_reference=updated.booking_reference,
+            status_label=updated.status.replace("_", " ").title(),
+            pickup_location=updated.pickup_location,
+            destination_text=updated.destination_text,
+            travel_date=updated.travel_date.isoformat(),
+            pickup_time=updated.pickup_time.strftime("%H:%M"),
+            vehicle_name=updated.vehicle.name if updated.vehicle else "Cab",
+            driver_name=updated.driver.full_name if updated.driver else None,
+            driver_phone=updated.driver.phone if updated.driver else None,
+        )
     return BookingOut.model_validate(updated)
 
 
@@ -281,11 +298,30 @@ async def admin_update_booking_details(
         booking.driver_id = drv.id
 
     old_status = booking.status
+    if payload.status and payload.status != old_status:
+        allowed = ALLOWED_STATUS_TRANSITIONS.get(old_status, set())
+        if payload.status not in allowed:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Cannot transition booking from '{old_status}' to '{payload.status}'.",
+            )
+    target_status = payload.status or old_status
+    if target_status == "assigned" and not booking.driver_id:
+        raise HTTPException(status_code=400, detail="Assign a chauffeur before marking status as assigned.")
+
     data = payload.model_dump(exclude_unset=True, exclude={"note", "vehicle_id", "driver_id"})
     if "customer_email" in data and data["customer_email"] is not None:
         data["customer_email"] = str(data["customer_email"]).lower()
     for field_name, val in data.items():
         setattr(booking, field_name, val)
+
+    if booking.driver_id:
+        assigned_drv = await db.scalar(select(Driver).where(Driver.id == booking.driver_id))
+        if assigned_drv:
+            if target_status in {"assigned", "in_progress"}:
+                assigned_drv.status = "on_trip"
+            elif target_status in {"completed", "cancelled", "rejected"}:
+                assigned_drv.status = "available"
 
     target_veh = await db.scalar(select(Vehicle).where(Vehicle.id == booking.vehicle_id))
     if target_veh and booking.passengers > target_veh.passenger_capacity:
@@ -332,6 +368,20 @@ async def admin_update_booking_details(
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
         .where(Booking.id == booking.id)
     )
+    if updated and ((payload.status and payload.status != old_status) or payload.driver_id is not None):
+        await send_booking_status_whatsapp(
+            customer_phone=updated.customer_phone,
+            customer_name=updated.customer_name,
+            booking_reference=updated.booking_reference,
+            status_label=updated.status.replace("_", " ").title(),
+            pickup_location=updated.pickup_location,
+            destination_text=updated.destination_text,
+            travel_date=updated.travel_date.isoformat(),
+            pickup_time=updated.pickup_time.strftime("%H:%M"),
+            vehicle_name=updated.vehicle.name if updated.vehicle else "Cab",
+            driver_name=updated.driver.full_name if updated.driver else None,
+            driver_phone=updated.driver.phone if updated.driver else None,
+        )
     return BookingOut.model_validate(updated)
 
 
@@ -531,6 +581,11 @@ async def admin_update_driver(
     d = await db.scalar(select(Driver).where(Driver.id == driver_id))
     if not d:
         raise HTTPException(status_code=404, detail="Chauffeur not found.")
+    dup = await db.scalar(
+        select(Driver).where(Driver.license_number == payload.license_number, Driver.id != driver_id)
+    )
+    if dup:
+        raise HTTPException(status_code=409, detail="License number already registered.")
     for k, val in payload.model_dump().items():
         setattr(d, k, val)
     await log_audit(
@@ -860,6 +915,7 @@ async def admin_create_admin(
         raise HTTPException(status_code=409, detail="Email already exists.")
 
     totp_secret = generate_totp_secret()
+    plain_codes, recovery_json = generate_mfa_recovery_codes()
     new_admin = User(
         email=email,
         full_name=payload.full_name,
@@ -870,6 +926,7 @@ async def admin_create_admin(
         email_verified=True,
         mfa_enabled=True,
         mfa_secret_encrypted=encrypt_mfa_secret(totp_secret),
+        mfa_recovery_hashes=recovery_json,
     )
     db.add(new_admin)
     await db.flush()
@@ -889,6 +946,7 @@ async def admin_create_admin(
     return {
         "admin": UserPublic.model_validate(new_admin),
         "totp_provisioning_uri": totp_uri,
+        "recovery_codes": plain_codes,
     }
 
 
@@ -903,13 +961,23 @@ async def admin_update_admin(
 ) -> UserPublic:
     if target_id == admin.id and payload.is_active is False:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own super-admin account.")
+    if target_id == admin.id and payload.role is not None and payload.role != "super_admin":
+        raise HTTPException(status_code=400, detail="You cannot demote your own super-admin role.")
     target = await db.scalar(select(User).where(User.id == target_id, User.role.in_(["admin", "super_admin"])))
     if not target:
         raise HTTPException(status_code=404, detail="Admin account not found.")
+    role_changed = payload.role is not None and payload.role != target.role
     if payload.role is not None:
         target.role = payload.role
     if payload.is_active is not None:
         target.is_active = payload.is_active
+    if payload.is_active is False or role_changed:
+        now = datetime.now(timezone.utc)
+        await db.execute(
+            update(UserSession)
+            .where(UserSession.user_id == target.id, UserSession.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
     await log_audit(
         db,
         action="ADMIN_ACCOUNT_UPDATED",
@@ -923,6 +991,54 @@ async def admin_update_admin(
     await db.commit()
     await db.refresh(target)
     return UserPublic.model_validate(target)
+
+
+@router.post("/admins/{target_id}/reset-mfa")
+async def admin_reset_target_mfa(
+    target_id: UUID,
+    request: Request,
+    admin: User = Depends(require_super_admin),
+    _reauth: User = Depends(require_admin_reauth),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    target = await db.scalar(select(User).where(User.id == target_id, User.role.in_(["admin", "super_admin"])))
+    if not target:
+        raise HTTPException(status_code=404, detail="Admin account not found.")
+    new_secret = generate_totp_secret()
+    plain_codes, recovery_json = generate_mfa_recovery_codes()
+    now = datetime.now(timezone.utc)
+    target.mfa_enabled = True
+    target.mfa_secret_encrypted = encrypt_mfa_secret(new_secret)
+    target.mfa_last_timestep = None
+    target.mfa_recovery_hashes = recovery_json
+    await db.execute(
+        update(UserSession)
+        .where(UserSession.user_id == target.id, UserSession.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )
+    log_security_event(
+        "ADMIN_MFA_RESET",
+        severity="WARNING",
+        user_id=str(target.id),
+        email=target.email,
+        path=request.url.path,
+        details={"reset_by": str(admin.id)},
+    )
+    await log_audit(
+        db,
+        action="ADMIN_MFA_RESET",
+        resource_type="user",
+        resource_id=str(target.id),
+        actor_id=admin.id,
+        actor_email=admin.email,
+        request=request,
+        details={"target_email": target.email},
+    )
+    await db.commit()
+    return {
+        "totp_provisioning_uri": pyotp.TOTP(new_secret).provisioning_uri(name=target.email, issuer_name="KGR Travels"),
+        "recovery_codes": plain_codes,
+    }
 
 
 # ---------------------------------------------------------------------------

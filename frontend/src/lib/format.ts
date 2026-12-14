@@ -9,10 +9,17 @@ export function formatMoney(amount: string | number | null, currency = 'INR'): s
 }
 
 export function getBookingPhone(phone?: string): { display: string; href: string } {
-  const defaultNumber = '+91 97901 80498';
+  const defaultNumber = '+91 93853 94338';
   const display = phone?.trim() || defaultNumber;
   const normalized = display.replace(/[^+\d]/g, '');
   return /^\+?\d{6,15}$/.test(normalized)
     ? { display, href: `tel:${normalized}` }
-    : { display: defaultNumber, href: 'tel:+919790180498' };
+    : { display: defaultNumber, href: 'tel:+919385394338' };
+}
+
+export function normalizeWhatsAppDigits(phone: string, defaultCountryCode = '91'): string {
+  const digits = (phone || '').replace(/\D/g, '');
+  if (digits.length === 10) return `${defaultCountryCode}${digits}`;
+  if (digits.length === 11 && digits.startsWith('0')) return `${defaultCountryCode}${digits.slice(1)}`;
+  return digits;
 }

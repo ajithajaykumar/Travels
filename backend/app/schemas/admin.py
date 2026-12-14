@@ -8,6 +8,23 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, mo
 
 from app.schemas.auth import MIN_PASSWORD_LENGTH, StrictSchema, validate_password_strength
 
+_PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{6,32}$")
+
+
+def _validate_safe_image_url(value: str) -> str:
+    v = value.strip()
+    if v.startswith("//"):
+        raise ValueError("Protocol-relative image URLs are not permitted")
+    if v.startswith("/") or v.startswith("https://"):
+        return v
+    raise ValueError("Image URL must be a relative path (/...) or an https:// URL")
+
+
+def _validate_phone(value: str) -> str:
+    if not _PHONE_PATTERN.match(value):
+        raise ValueError("Invalid phone number format")
+    return value
+
 
 class AdminBookingStatusRequest(StrictSchema):
     status: Literal["confirmed", "assigned", "in_progress", "completed", "cancelled", "rejected"]
@@ -35,6 +52,11 @@ class AdminBookingUpdateRequest(StrictSchema):
     status: Optional[Literal["pending", "confirmed", "assigned", "in_progress", "completed", "cancelled", "rejected"]] = None
     note: Optional[str] = Field(default=None, max_length=300)
 
+    @field_validator("customer_phone")
+    @classmethod
+    def check_customer_phone(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_phone(v) if v is not None else None
+
     @model_validator(mode="after")
     def validate_dates(self) -> "AdminBookingUpdateRequest":
         if self.travel_date and self.return_date and self.return_date < self.travel_date:
@@ -60,6 +82,34 @@ class VehicleUpsertRequest(StrictSchema):
     specs: dict[str, Any] = Field(default_factory=dict)
     sort_order: int = Field(default=0, ge=0, le=9999)
 
+    @field_validator("image_url")
+    @classmethod
+    def check_image_url(cls, v: str) -> str:
+        return _validate_safe_image_url(v)
+
+    @field_validator("gallery_urls")
+    @classmethod
+    def check_gallery_urls(cls, urls: list[str]) -> list[str]:
+        return [_validate_safe_image_url(u) for u in urls]
+
+    @field_validator("specs")
+    @classmethod
+    def check_specs(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if len(v) > 25:
+            raise ValueError("Too many specification entries")
+        cleaned: dict[str, str | int | float | bool | None] = {}
+        for k, val in v.items():
+            key = str(k).strip()
+            if not key or len(key) > 64:
+                raise ValueError("Specification key must be between 1 and 64 characters")
+            if isinstance(val, str):
+                cleaned[key] = val.strip()[:200]
+            elif isinstance(val, (int, float, bool)) or val is None:
+                cleaned[key] = val
+            else:
+                raise ValueError("Specification values must be scalar text, number, or boolean values")
+        return cleaned
+
 
 class DriverUpsertRequest(StrictSchema):
     full_name: str = Field(min_length=2, max_length=120)
@@ -69,6 +119,16 @@ class DriverUpsertRequest(StrictSchema):
     experience_years: int = Field(ge=0, le=60)
     status: Literal["available", "on_trip", "off_duty"] = "available"
     avatar_url: Optional[str] = Field(default=None, max_length=500)
+
+    @field_validator("phone")
+    @classmethod
+    def check_driver_phone(cls, v: str) -> str:
+        return _validate_phone(v)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def check_avatar_url(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_safe_image_url(v) if v else None
 
 
 class DestinationUpsertRequest(StrictSchema):
@@ -82,6 +142,11 @@ class DestinationUpsertRequest(StrictSchema):
     image_url: str = Field(min_length=1, max_length=500)
     is_active: bool = True
     sort_order: int = Field(default=0, ge=0, le=9999)
+
+    @field_validator("image_url")
+    @classmethod
+    def check_dest_image_url(cls, v: str) -> str:
+        return _validate_safe_image_url(v)
 
 
 class PricingRuleUpdateRequest(StrictSchema):
@@ -105,8 +170,8 @@ class ContactSettingsUpdateRequest(StrictSchema):
     @field_validator("instagram")
     @classmethod
     def check_instagram_url(cls, v: str) -> str:
-        if not v.startswith(("https://", "http://")):
-            raise ValueError("Instagram URL must begin with https:// or http://")
+        if not v.startswith("https://"):
+            raise ValueError("Instagram URL must begin with https://")
         return v
 
     @model_validator(mode="after")
@@ -120,12 +185,23 @@ class ContactSettingsUpdateRequest(StrictSchema):
         return self
 
 
+class ExperienceItemRequest(StrictSchema):
+    title: str = Field(min_length=2, max_length=120)
+    subtitle: str = Field(min_length=2, max_length=300)
+    image: str = Field(min_length=1, max_length=500)
+
+    @field_validator("image")
+    @classmethod
+    def check_image(cls, v: str) -> str:
+        return _validate_safe_image_url(v)
+
+
 class ContentSettingsUpdateRequest(StrictSchema):
     brand_name: str = Field(min_length=2, max_length=60)
     hero_eyebrow: str = Field(min_length=2, max_length=120)
     hero_headline: str = Field(min_length=2, max_length=160)
     hero_subheadline: str = Field(min_length=2, max_length=300)
-    experiences: list[dict[str, str]] = Field(default_factory=list, max_length=6)
+    experiences: list[ExperienceItemRequest] = Field(default_factory=list, max_length=6)
 
 
 class SystemSettingsUpdateRequest(StrictSchema):

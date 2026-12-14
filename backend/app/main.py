@@ -1,27 +1,43 @@
+import asyncio
 import logging
 import re
+import uuid
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.deps import require_csrf
 from app.api.v1 import admin, auth, bookings, customer, public
 from app.core.config import get_settings
+from app.core.logging import log_security_event
 from app.core.rate_limit import get_client_ip, rate_limiter
 
 settings = get_settings()
 logger = logging.getLogger("aurelia.app")
 
-SAFE_UPLOAD_FILENAME = re.compile(r"^[a-f0-9]{32}\.webp$")
+SAFE_UPLOAD_FILENAME = re.compile(r"^[a-f0-9]{32}\.(jpg|png)$")
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
+
+        if (
+            request.method == "GET"
+            and request.url.path.startswith("/api/v1/admin")
+            and response.status_code in {401, 403}
+            and (
+                request.headers.get("sec-fetch-mode") == "navigate"
+                or "text/html" in request.headers.get("accept", "").lower()
+            )
+        ):
+            response = RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
+
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -54,7 +70,21 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if is_https:
             response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains; preload"
 
-        if request.url.path.startswith(("/api/v1/auth", "/api/v1/admin", "/api/v1/customer", "/api/v1/bookings/my")):
+        if request.url.path.startswith("/api/v1/auth"):
+            req_origin = request.headers.get("origin")
+            if req_origin is None and "access-control-allow-origin" not in {k.lower() for k in response.headers.keys()}:
+                host_header = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+                proto = "https" if is_https else "http"
+                candidate_origin = f"{proto}://{host_header}" if host_header else ""
+                allowed = set(settings.cors_origin_list)
+                trusted_origin = candidate_origin if candidate_origin in allowed else settings.FRONTEND_URL
+                response.headers["Access-Control-Allow-Origin"] = trusted_origin
+                response.headers["Access-Control-Allow-Credentials"] = "true"
+                existing_vary = response.headers.get("Vary", "")
+                if "Origin" not in existing_vary:
+                    response.headers["Vary"] = f"{existing_vary}, Origin".strip(", ")
+
+        if request.url.path.startswith("/api/v1/"):
             response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
             response.headers["Pragma"] = "no-cache"
         return response
@@ -62,6 +92,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
 class RequestSizeAndRateMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
+        request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:16]
         is_upload = request.url.path.endswith("/uploads/image")
         max_bytes = 6 * 1024 * 1024 if is_upload else 1 * 1024 * 1024
 
@@ -81,21 +112,32 @@ class RequestSizeAndRateMiddleware(BaseHTTPMiddleware):
             try:
                 await rate_limiter.check(f"api:ip:{ip}", limit=settings.RATE_LIMIT_API_PER_MIN, window_seconds=60)
             except HTTPException as exc:
+                log_security_event("API_RATE_BLOCKED", severity="WARNING", ip=ip, path=request.url.path, request_id=request_id)
                 return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
 
-        return await call_next(request)
+        try:
+            response = await asyncio.wait_for(
+                call_next(request),
+                timeout=float(settings.API_REQUEST_TIMEOUT_SECONDS),
+            )
+        except asyncio.TimeoutError:
+            log_security_event("API_REQUEST_TIMEOUT", severity="ERROR", path=request.url.path, request_id=request_id)
+            return JSONResponse(status_code=status.HTTP_504_GATEWAY_TIMEOUT, content={"detail": "Request timed out."})
+        response.headers["X-Request-ID"] = request_id
+        return response
 
 
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
-    docs_url="/api/docs" if settings.ENVIRONMENT != "production" else None,
+    docs_url="/api/docs" if settings.DEBUG else None,
     redoc_url=None,
-    openapi_url="/api/openapi.json" if settings.ENVIRONMENT != "production" else None,
+    openapi_url="/api/openapi.json" if settings.DEBUG else None,
 )
 
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(RequestSizeAndRateMiddleware)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_host_list)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
@@ -139,10 +181,15 @@ async def serve_uploaded_media(filename: str):
     target = (upload_root / filename).resolve()
     if target.parent != upload_root or not target.is_file():
         raise HTTPException(status_code=404, detail="Media not found.")
+    media_type = "image/jpeg" if filename.endswith(".jpg") else "image/png"
     return FileResponse(
         target,
-        media_type="image/webp",
-        headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400"},
+        media_type=media_type,
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+            "Cache-Control": "public, max-age=86400",
+        },
     )
 
 

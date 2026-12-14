@@ -1,10 +1,10 @@
 import { AnimatePresence, motion } from 'framer-motion';
-import { CarFront, ExternalLink, MapPin, Menu, Phone, User as UserIcon, X } from 'lucide-react';
+import { CarFront, ExternalLink, MapPin, Menu, Phone, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { getBookingPhone } from '../lib/format';
+import { scrollToSection, scrollToTop } from './SmoothScroll';
 
 const NAV_LINKS = [
   { label: 'Cars', href: '/#fleet' },
@@ -18,7 +18,6 @@ const navInteractionClass = 'transition-colors [@media(hover:hover)]:hover:text-
 const headerControlClass = `rounded-lg ${navInteractionClass}`;
 
 export function Navbar() {
-  const { user, logout } = useAuth();
   const { data } = useSiteData();
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -49,22 +48,33 @@ export function Navbar() {
   }, [location.pathname, location.hash]);
 
   const handleNavClick = (href: string) => {
+    const wasMobileOpen = mobileOpen;
     setMobileOpen(false);
-    if (href === '/' && isHome) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    if (href.startsWith('/#')) {
-      const id = href.slice(2);
-      if (location.pathname !== '/') {
-        navigate('/');
-        setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 150);
+    setLocationsOpen(false);
+    const delay = wasMobileOpen ? 220 : 0;
+
+    if (href === '/') {
+      if (isHome) {
+        window.setTimeout(() => scrollToTop(), delay);
       } else {
-        document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
+        navigate('/');
+        window.setTimeout(() => scrollToTop('auto'), 280);
       }
       return;
     }
+
+    if (href.startsWith('/#')) {
+      const id = href.slice(2);
+      if (location.pathname !== '/') {
+        navigate(`/#${id}`);
+      } else {
+        window.setTimeout(() => scrollToSection(id), delay);
+      }
+      return;
+    }
+
     navigate(href);
+    window.setTimeout(() => scrollToTop('auto'), delay);
   };
 
   const bookingActions = (
@@ -90,9 +100,8 @@ export function Navbar() {
   return (
     <header
       className={isHome ? `home-navbar${scrolled ? ' home-navbar-scrolled' : ''}` : `fixed inset-x-0 top-0 z-50 transition-all duration-200 bg-white/95 backdrop-blur-md border-b ${
-        scrolled ? 'border-slate-200 shadow-sm py-2.5' : 'border-slate-100 py-3'
+        scrolled ? 'border-slate-200 shadow-sm pb-2.5 subpage-navbar-scrolled' : 'border-slate-100 pb-3 subpage-navbar'
       }`}
-      style={isHome ? undefined : { paddingTop: scrolled ? 'max(0.625rem, env(safe-area-inset-top))' : 'max(0.75rem, env(safe-area-inset-top))' }}
     >
       <div className={isHome ? 'home-navbar-inner' : 'mx-auto flex max-w-7xl items-center justify-between gap-2 safe-px sm:gap-4'}>
         {isHome ? (
@@ -134,11 +143,6 @@ export function Navbar() {
             <a href={bookingPhone.href} aria-label={bookingPhoneLabel} className="home-nav-phone">
               <Phone aria-hidden="true" /> {bookingPhone.display}
             </a>
-            <span className="home-nav-divider" aria-hidden="true" />
-            <Link to={user ? '/dashboard' : '/login'} className="home-nav-login">
-              <UserIcon aria-hidden="true" /> {user ? 'Dashboard' : 'Login'}
-            </Link>
-            {user && <button type="button" onClick={logout} className="home-nav-signout">Sign Out</button>}
           </div>
         ) : (
           <div className="relative hidden items-center justify-end gap-2.5 lg:flex lg:flex-1 lg:translate-x-2">
@@ -187,28 +191,6 @@ export function Navbar() {
               </a>
             )}
 
-            {user ? (
-              <>
-                <Link
-                  to="/dashboard"
-                  className={`${headerControlClass} inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold text-slate-800`}
-                >
-                  <UserIcon className="h-3.5 w-3.5 text-blue-700" />
-                  {user.full_name.split(' ')[0]}
-                </Link>
-                <button
-                  type="button"
-                  onClick={logout}
-                  className={`${headerControlClass} inline-flex h-9 items-center whitespace-nowrap px-2.5 text-xs font-bold text-slate-500`}
-                >
-                  Sign Out
-                </button>
-              </>
-            ) : (
-              <Link to="/login" className={`${headerControlClass} inline-flex h-9 items-center whitespace-nowrap px-2 text-xs font-bold text-slate-600`}>
-                Sign in
-              </Link>
-            )}
             {bookingActions}
           </div>
         )}
@@ -286,7 +268,7 @@ export function Navbar() {
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.2 }}
-            className={`lg:hidden overflow-hidden border-t border-slate-200 bg-white${isHome ? ' rounded-b-2xl' : ''}`}
+            className={`lg:hidden overflow-y-auto max-h-[calc(100dvh-5rem)] border-t border-slate-200 bg-white${isHome ? ' rounded-b-2xl' : ''}`}
           >
             <div className="flex flex-col gap-1 px-5 py-4">
               {(isHome ? [{ label: 'Home', href: '/' }, ...NAV_LINKS] : NAV_LINKS).map((item) => (
@@ -294,7 +276,7 @@ export function Navbar() {
                   key={item.label}
                   type="button"
                   onClick={() => handleNavClick(item.href)}
-                  className={`${navInteractionClass} border-b border-slate-100 py-3 text-left text-sm font-bold text-slate-800`}
+                  className={`${navInteractionClass} touch-manipulation border-b border-slate-100 py-3.5 text-left text-sm font-bold text-slate-800`}
                 >
                   {item.label}
                 </button>
@@ -311,29 +293,6 @@ export function Navbar() {
                   {loc}
                 </a>
               ))}
-              <div className="mt-4 flex flex-col gap-2.5">
-                {user ? (
-                  <>
-                    <Link
-                      to="/dashboard"
-                      className={`${navInteractionClass} flex h-11 items-center justify-center rounded-lg border border-slate-300 text-sm font-bold text-slate-800`}
-                    >
-                      My Bookings Dashboard
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={logout}
-                      className={`${navInteractionClass} h-11 rounded-lg border border-slate-200 text-sm font-bold text-slate-600`}
-                    >
-                      Sign Out
-                    </button>
-                  </>
-                ) : (
-                  <Link to="/login" onClick={() => setMobileOpen(false)} className={`${navInteractionClass} py-2 text-sm font-bold text-slate-600`}>
-                    Customer sign in
-                  </Link>
-                )}
-              </div>
             </div>
           </motion.div>
         )}

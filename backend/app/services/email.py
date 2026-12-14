@@ -11,6 +11,14 @@ settings = get_settings()
 logger = logging.getLogger("aurelia.email")
 
 
+def _mask_email(email: str) -> str:
+    if "@" not in email:
+        return "***"
+    local, domain = email.split("@", 1)
+    prefix = local[:1] if local else "*"
+    return f"{prefix}***@{domain}"
+
+
 async def send_email(
     db: AsyncSession,
     *,
@@ -40,14 +48,14 @@ async def send_email(
             logger.warning("SMTP dispatch failed; recorded in email_logs: %s", type(exc).__name__)
             status_str = "failed"
     else:
-        logger.info("[EMAIL OUTBOX] To=%s Subject=%s", recipient_email, subject)
+        logger.info("[EMAIL OUTBOX] To=%s Status=logged", _mask_email(recipient_email))
 
-    # Store only a redacted preview (never log raw verification/reset secrets in DB logs)
-    safe_preview = body_text.split("?token=")[0][:400]
+    # Store only a redacted summary (never persist verification/reset tokens, OTPs, or full PII in DB logs)
+    safe_preview = "[REDACTED_OUTBOX_BODY]"
     db.add(
         EmailLog(
-            recipient_email=recipient_email,
-            subject=subject[:200],
+            recipient_email=_mask_email(recipient_email),
+            subject=subject.split("—")[0].strip()[:200],
             body_preview=safe_preview,
             status=status_str,
         )
