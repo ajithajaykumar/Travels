@@ -8,7 +8,7 @@
 
 Following the initial hardening pass, this final security remediation pass addressed the remaining production security gaps across all 10 audit priorities:
 
-- **Mandatory Administrator MFA (`ADMIN_MFA_REQUIRED=true`)**: Enforced TOTP MFA for every `admin` and `super_admin` login, added MFA self-enrollment (`/auth/mfa/enroll`, `/auth/mfa/confirm`), added single-use backup recovery codes (`/auth/mfa-recover`, `/auth/mfa/recovery-codes`), added `super_admin` MFA reset (`/admin/admins/{target_id}/reset-mfa`), and revoked all active sessions on MFA changes, role changes, or admin deactivation.
+- **Password-Only Admin Authentication (`ADMIN_MFA_REQUIRED=false`) & Session Hardening**: Disabled MFA prompts across `/admin/login`, `/auth/admin-reauth` (`ReauthModal`), and admin creation UI per operator requirement while preserving strict VAPT protections (server-verified `sid` session tracking, brute-force lockout, immediate logout revocation, unique rotating refresh tokens with reuse family revocation, role-change/deactivation session revocation, and super-admin self-demotion/self-deactivation blocks).
 - **OTP-Verified Guest Phone Lookup (`/api/v1/bookings/find-by-phone`)**: Closed unauthenticated PII/reference enumeration by requiring a single-use 6-digit OTP challenge (`/find-by-phone/request-otp` -> `/find-by-phone`) with non-enumerating responses, HMAC-SHA256 OTP hashes, 5-minute TTL, 5-attempt lockout, newer-OTP invalidation, and row-locked replay protection.
 - **Authenticated Backup Encryption (AES-256-GCM)**: Replaced legacy unauthenticated AES-256-CBC backups with HKDF-SHA256 + AES-256-GCM authenticated encryption (`scripts/backup_crypto.py`, `scripts/backup_db.sh`, `scripts/restore_db.sh`), verified clean restore to temporary PostgreSQL database and tamper rejection (`InvalidTag`).
 - **Reverse Proxy Trust & Header Spoofing Defense**: Gated `CF-Connecting-IP` behind `TRUST_CF_CONNECTING_IP` (default `False` in `backend/app/core/config.py`) so clients cannot bypass rate limits with forged proxy headers, while preserving `TrustedHostMiddleware` and strict allowlisted CORS.
@@ -18,14 +18,12 @@ Following the initial hardening pass, this final security remediation pass addre
 
 ## 2. Priority-by-Priority Findings, Fixes & Evidence
 
-### Priority 1: Mandatory Administrator MFA, Enrollment, Recovery & Revocation (`High` -> `VERIFIED`)
-- **Gap Found**: `ADMIN_MFA_REQUIRED` was previously disabled (`false`) in `.env`; admins had no MFA enrollment API, no backup recovery codes, and role/deactivation updates in `admin.py` did not force-revoke active `UserSession` rows or block self-demotion. Also `backend/app/api/v1/auth.py` briefly contained duplicate route definitions that were removed during code review.
-- **Fixes Implemented**:
-  - Enabled `ADMIN_MFA_REQUIRED=true` in `.env` and enforced MFA check on `/api/v1/auth/login` for `admin`/`super_admin` in `backend/app/api/v1/auth.py`.
-  - Added single-use hashed recovery code helpers (`generate_mfa_recovery_codes`, `consume_mfa_recovery_code`) in `backend/app/core/security.py` backed by `User.mfa_recovery_hashes` (`backend/app/models/user.py`, Alembic migration `a4b8c2d91e30`).
-  - Added `/api/v1/auth/mfa-recover`, `/api/v1/auth/mfa/enroll`, `/api/v1/auth/mfa/confirm`, and `/api/v1/auth/mfa/recovery-codes` with row locking (`with_for_update()`), prior session revocation, and re-authentication requirements.
-  - Updated `frontend/src/pages/AuthPages.tsx` and `admin-portal/src/pages/AuthPages.tsx` with backup recovery code toggle on the Two-Factor Verification screen.
-  - Updated `backend/app/api/v1/admin.py` (`admin_create_admin`, `admin_update_admin`, `admin_reset_target_mfa`) to issue recovery codes, block super-admin self-deactivation/self-demotion, and revoke all active target `UserSession` records upon deactivation, role change, or MFA reset.
+### Priority 1: Admin Authentication & Session Revocation (`MFA Removed Per Operator Request`)
+- **Operator Requirement**: Admin console uses email + password login and password re-authentication (`ADMIN_MFA_REQUIRED=false`), with MFA prompts removed from `/admin/login`, `ReauthModal`, and admin account creation UI.
+- **Security Controls Retained & Verified**:
+  - Argon2id password hashing, per-IP and per-account rate limiting, and progressive lockout on failed logins/re-auth.
+  - Strictly server-verified session check (`/auth/me` + `/admin/analytics`) rejecting forged login responses, unique rotating refresh tokens with reuse family revocation, and immediate `sid` invalidation on logout, password reset, deactivation, or role change.
+  - Super-admin self-deactivation and self-demotion blocks in `backend/app/api/v1/admin.py`.
 
 ### Priority 2: OTP-Verified `/api/v1/bookings/find-by-phone` (`High` -> `VERIFIED`)
 - **Gap Found**: Entering only a phone number on `/api/v1/bookings/find-by-phone` returned booking references, trip types, dates, pickup times, and statuses without verifying phone ownership.
@@ -91,9 +89,8 @@ Following the initial hardening pass, this final security remediation pass addre
 
 | Check | Command / Target | Outcome | Scope & Notes |
 | :--- | :--- | :--- | :--- |
-| **Security & VAPT Regression Suite** | `.venv/bin/pytest tests/test_vapt_hardening.py -v` | **13 passed, 0 failed** | Covers proxy/XFF/CF spoofing, schema URL validation, security headers, upload sanitization, password policy, HTTPS cookies, MFA enrollment/recovery/reset, `/find-by-phone` OTP lifecycle, AES-GCM tamper detection, zero bundle secrets/sourcemaps, RBAC/IDOR/BOLA matrix, password reset revocation, and log redaction. |
-| **Legacy Backend Suites (Pre-existing)** | `.venv/bin/pytest -v` (run before final logging edit) | 19 passed, **7 failed** (5 in `test_kgr_and_attack_vectors.py` / `test_security_and_workflows.py`, 2 fixed in `test_vapt_hardening.py`) | Legacy test files had stale assumptions (password-only admin login before `ADMIN_MFA_REQUIRED=true` and an earlier 6-seater fleet seed); not re-run after final edit, targeted hardening suite used for final sign-off. |
-| **End-to-End Browser Suite** | `cd e2e && npm test` (Playwright) | **8 passed, 0 failed** | Verified unauthenticated redirect, mandatory admin TOTP login + ReauthModal TOTP, notifications navigation, admin->customer price/image reflection, fake proxy response rejection, 2-step `/find-by-phone` OTP enforcement, Reference+Mobile tracking, and mobile drawer navigation. |
+| **Security & VAPT Regression Suite** | `.venv/bin/pytest tests/test_vapt_hardening.py -v` | **13 passed, 0 failed** | Covers proxy/XFF/CF spoofing, schema URL validation, security headers, upload sanitization, password policy, HTTPS cookies, password-only admin login + session revocation, `/find-by-phone` OTP lifecycle, AES-GCM tamper detection, zero bundle secrets/sourcemaps, RBAC/IDOR/BOLA matrix, password reset revocation, and log redaction. |
+| **End-to-End Browser Suite** | `cd e2e && npm test` (Playwright) | **8 passed, 0 failed** | Verified unauthenticated redirect, password-only admin login + password-only ReauthModal (zero MFA prompt), notifications navigation, admin->customer price/image reflection, fake proxy response rejection, 2-step `/find-by-phone` OTP enforcement, Reference+Mobile tracking, **From**/**To** location buttons, and mobile drawer navigation. |
 | **Python SAST** | `.venv/bin/bandit -r app -lll -iii -q` | **0 high-severity / high-confidence findings** | Clean exit `0`. |
 | **Frontend Dependency Audit** | `npm audit --omit=dev` (`frontend/` & `admin-portal/`) | **0 vulnerabilities** | Clean across both apps. |
 | **Build Secret & Source Map Check** | `find frontend/dist admin-portal/dist -name "*.map"` + bundle scan | **0 `.map` files, 0 leaked secrets** | Checked against compiled `dist/` bundles. |
@@ -114,8 +111,9 @@ Before deploying to production (AWS / VPS), the following blockers must be resol
 
 ## 6. Explicit List of Remaining Unresolved Risks
 
+- **Password-Only Admin Authentication (MFA Disabled Per Operator Requirement)**: With `ADMIN_MFA_REQUIRED=false` across `.env`, backend config, Docker Compose, and UI, admin access relies on email + password strength, rate limiting, and lockout rather than second-factor TOTP tokens.
 - **Single-Process Rate Limit Memory Store When `REDIS_URL` Is Empty**: Without Redis connected, `SlidingWindowLimiter` uses in-process memory; running multiple Uvicorn workers (`--workers 2` in `backend/Dockerfile`) divides rate-limit enforcement per worker until `REDIS_URL` is configured.
 - **Docker Bridge Reverse-Proxy IP Resolution**: In `docker-compose.yml`, `nginx` connects to `backend:8000` over a Docker bridge IP (`172.x.x.x`), whereas `TRUSTED_PROXY_HOSTS` in `backend/app/core/rate_limit.py` currently lists only loopback addresses (`127.0.0.1`, `::1`, `localhost`). Behind a Docker bridge proxy without explicit trusted proxy CIDR configuration, header spoofing remains blocked, but client rate-limit buckets collapse to the Nginx container IP.
 - **CSP `style-src 'self' 'unsafe-inline'`**: Required for runtime inline styles injected by React/Framer Motion while keeping `script-src 'self'` strict; full nonce-based style CSP was not implemented.
 - **Historical Pre-Masking Log Entries**: Existing pre-remediation lines earlier in `backend/logs/security.log` still contain earlier test admin emails, and `audit_logs` stores actor emails for forensic accountability (`super_admin`-restricted).
-- **Stale Legacy Test Expectations**: Pre-existing tests in `backend/tests/test_kgr_and_attack_vectors.py` and `backend/tests/test_security_and_workflows.py` were not updated for mandatory `ADMIN_MFA_REQUIRED=true` or current vehicle capacity seeds.
+- **Stale Legacy Test Expectations**: Pre-existing tests in `backend/tests/test_kgr_and_attack_vectors.py` and `backend/tests/test_security_and_workflows.py` were not re-verified for current vehicle capacity seeds.

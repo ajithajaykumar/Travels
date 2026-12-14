@@ -14,7 +14,7 @@
    - `DEBUG=false`
    - `COOKIE_SECURE=true`
    - `ADMIN_AUTH_REQUIRED=true`
-   - `ADMIN_MFA_REQUIRED=true` (recommended for internet-facing admin consoles)
+   - `ADMIN_MFA_REQUIRED=false` (password-only admin login per operator configuration)
    - `POSTGRES_SSLMODE=verify-full` (with AWS RDS CA bundle) or `require`
    - `CORS_ORIGINS=https://your-domain.com`
    - `ALLOWED_HOSTS=your-domain.com,api.your-domain.com`

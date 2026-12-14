@@ -4,7 +4,6 @@ from pathlib import Path
 import sys
 import uuid
 from cryptography.exceptions import InvalidTag
-import pyotp
 import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
@@ -13,7 +12,7 @@ from starlette.requests import Request
 from app.core.config import Settings, get_settings
 from app.core.logging import _mask_email, _redact_value, track_security_anomaly
 from app.core.rate_limit import get_client_ip, rate_limiter
-from app.core.security import decrypt_mfa_secret, encrypt_mfa_secret, generate_totp_secret, hash_password
+from app.core.security import encrypt_mfa_secret, generate_totp_secret, hash_password
 from app.db.session import AsyncSessionLocal, engine
 from app.main import app
 from app.models import (
@@ -83,35 +82,25 @@ async def ephemeral_super_admin():
                 await db.commit()
 
 
-async def _admin_mfa_login(
+async def _admin_login(
     client: AsyncClient,
     *,
     email: str,
     password: str,
-) -> tuple[dict[str, str], str]:
+) -> dict[str, str]:
     async with AsyncSessionLocal() as db:
         adm = await db.scalar(select(User).where(User.email == email.lower()))
-        assert adm is not None and adm.mfa_secret_encrypted
+        assert adm is not None
         adm.failed_login_attempts = 0
         adm.locked_until = None
-        adm.mfa_last_timestep = None
-        secret = decrypt_mfa_secret(adm.mfa_secret_encrypted)
         await db.commit()
 
     csrf = await _csrf(client)
     login_res = await client.post("/api/v1/auth/login", json={"email": email.lower(), "password": password}, headers=csrf)
     assert login_res.status_code == 200, login_res.text
-    assert login_res.json()["mfa_required"] is True
-    assert login_res.json()["user"] is None
-
-    # Pre-MFA pending state cannot access protected admin endpoints
-    assert (await client.get("/api/v1/admin/analytics")).status_code == 401
-
-    totp = pyotp.TOTP(secret).now()
-    mfa_res = await client.post("/api/v1/auth/mfa-verify", json={"code": totp}, headers=csrf)
-    assert mfa_res.status_code == 200, mfa_res.text
-    assert mfa_res.json()["mfa_required"] is False
-    return {"X-CSRF-Token": mfa_res.json()["csrf_token"]}, secret
+    assert login_res.json()["mfa_required"] is False
+    assert login_res.json()["user"] is not None
+    return {"X-CSRF-Token": login_res.json()["csrf_token"]}
 
 
 def _make_request(peer_ip: str, headers: dict[str, str]) -> Request:
@@ -201,7 +190,7 @@ async def test_booking_upload_and_put_state_transition_hardening(ephemeral_super
         # Unauthenticated admin route denied
         assert (await client.get("/api/v1/admin/analytics")).status_code == 401
 
-        csrf, _ = await _admin_mfa_login(
+        csrf = await _admin_login(
             client,
             email=ephemeral_super_admin["email"],
             password=ephemeral_super_admin["password"],
@@ -319,7 +308,6 @@ async def test_host_header_https_secure_cookies_and_reauth_rate_limit(ephemeral_
     await rate_limiter.reset()
     admin_email = ephemeral_super_admin["email"]
     admin_password = ephemeral_super_admin["password"]
-    secret = ephemeral_super_admin["secret"]
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
         # Host header injection blocked
@@ -343,34 +331,24 @@ async def test_host_header_https_secure_cookies_and_reauth_rate_limit(ephemeral_
         assert evil_cors.headers.get("access-control-allow-origin") is None
 
         trusted_origin = settings.cors_origin_list[0]
-        # Login over HTTPS -> sets Secure + HttpOnly + SameSite=strict MFA challenge cookie, no session cookies yet
+        # Password-only admin login over HTTPS -> auth cookies carry Secure + HttpOnly flags, unique refresh token
         login_res = await client.post(
             "/api/v1/auth/login",
             json={"email": admin_email, "password": admin_password},
             headers={**csrf, "Origin": trusted_origin},
         )
         assert login_res.status_code == 200
-        assert login_res.json()["mfa_required"] is True
+        assert login_res.json()["mfa_required"] is False
         assert login_res.headers.get("access-control-allow-origin") == trusted_origin
         assert login_res.headers.get("access-control-allow-origin") != "*"
-        pending_cookies = login_res.headers.get_list("set-cookie")
-        assert any("aurelia_mfa_pending=" in c and "; HttpOnly" in c and "; Secure" in c for c in pending_cookies)
-
-        # Complete MFA over HTTPS -> auth cookies must carry Secure + HttpOnly flags, unique refresh token
-        mfa_res = await client.post(
-            "/api/v1/auth/mfa-verify",
-            json={"code": pyotp.TOTP(secret).now()},
-            headers=csrf,
-        )
-        assert mfa_res.status_code == 200, mfa_res.text
         refresh_1 = client.cookies.get("aurelia_refresh")
         assert refresh_1 and not refresh_1.startswith("password-only.")
-        mfa_cookies = mfa_res.headers.get_list("set-cookie")
-        assert any("aurelia_access=" in c and "; HttpOnly" in c and "; Secure" in c for c in mfa_cookies)
-        assert any("aurelia_refresh=" in c and "; HttpOnly" in c and "; Secure" in c for c in mfa_cookies)
+        login_cookies = login_res.headers.get_list("set-cookie")
+        assert any("aurelia_access=" in c and "; HttpOnly" in c and "; Secure" in c for c in login_cookies)
+        assert any("aurelia_refresh=" in c and "; HttpOnly" in c and "; Secure" in c for c in login_cookies)
 
         # Refresh produces strictly unique refresh token, and replaying refresh_1 triggers family revocation
-        csrf = {"X-CSRF-Token": mfa_res.json()["csrf_token"]}
+        csrf = {"X-CSRF-Token": login_res.json()["csrf_token"]}
         ref_res = await client.post("/api/v1/auth/refresh", headers=csrf)
         assert ref_res.status_code == 200
         refresh_2 = client.cookies.get("aurelia_refresh")
@@ -386,7 +364,7 @@ async def test_host_header_https_secure_cookies_and_reauth_rate_limit(ephemeral_
         assert "compromised" in reuse_res.json()["detail"].lower()
 
         # Re-authenticate cleanly after family revocation
-        csrf, _ = await _admin_mfa_login(client, email=admin_email, password=admin_password)
+        csrf = await _admin_login(client, email=admin_email, password=admin_password)
 
         # Unauthenticated direct browser navigation to /api/v1/admin/* redirects to /admin/login
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as anon:
@@ -403,7 +381,7 @@ async def test_host_header_https_secure_cookies_and_reauth_rate_limit(ephemeral_
             for _ in range(7):
                 r = await client.post(
                     "/api/v1/auth/admin-reauth",
-                    json={"password": "WrongPassword123!", "totp_code": "000000"},
+                    json={"password": "WrongPassword123!"},
                     headers=csrf,
                 )
                 statuses.append(r.status_code)
@@ -448,11 +426,10 @@ def test_security_logging_redaction_anomaly_and_production_warnings(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_mandatory_admin_mfa_enrollment_recovery_and_reset(ephemeral_super_admin):
+async def test_admin_password_only_login_lockout_and_session_revocation(ephemeral_super_admin):
     await rate_limiter.reset()
     test_email = f"vapt-admin-{uuid.uuid4().hex[:8]}@example.com"
     test_pw = "VaptAdmin!2026#"
-    secret_1 = generate_totp_secret()
     admin_id: uuid.UUID | None = None
 
     async with AsyncSessionLocal() as db:
@@ -474,97 +451,41 @@ async def test_mandatory_admin_mfa_enrollment_recovery_and_reset(ephemeral_super
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
             csrf = await _csrf(client)
-            # Admin without MFA cannot obtain session when ADMIN_MFA_REQUIRED=True
-            no_mfa = await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf)
-            assert no_mfa.status_code == 403
-
-            # Enable MFA on admin and verify login -> TOTP -> timestep replay block
-            async with AsyncSessionLocal() as db:
-                row = await db.scalar(select(User).where(User.id == admin_id))
-                assert row is not None
-                row.mfa_enabled = True
-                row.mfa_secret_encrypted = encrypt_mfa_secret(secret_1)
-                await db.commit()
-
-            login_res = await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf)
-            assert login_res.status_code == 200 and login_res.json()["mfa_required"] is True
-            totp_code = pyotp.TOTP(secret_1).now()
-            ver_res = await client.post("/api/v1/auth/mfa-verify", json={"code": totp_code}, headers=csrf)
-            assert ver_res.status_code == 200
-            csrf = {"X-CSRF-Token": ver_res.json()["csrf_token"]}
-
-            # Replaying same TOTP timestep rejected
-            client.cookies.clear()
-            csrf_re = await _csrf(client)
-            relogin = await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf_re)
-            assert relogin.status_code == 200
-            replay_totp = await client.post("/api/v1/auth/mfa-verify", json={"code": totp_code}, headers=csrf_re)
-            assert replay_totp.status_code == 401
-
-            # Enroll new TOTP secret -> confirms with 6-digit code & returns single-use recovery codes
-            async with AsyncSessionLocal() as db:
-                row = await db.scalar(select(User).where(User.id == admin_id))
-                assert row is not None
-                row.mfa_last_timestep = None
-                await db.commit()
-            csrf, _ = await _admin_mfa_login(client, email=test_email, password=test_pw)
+            # Password-only admin login works without MFA when ADMIN_MFA_REQUIRED=False
+            ok_login = await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf)
+            assert ok_login.status_code == 200
+            assert ok_login.json()["mfa_required"] is False
+            csrf = {"X-CSRF-Token": ok_login.json()["csrf_token"]}
             old_access = client.cookies.get("aurelia_access")
-            reauth_res = await client.post(
-                "/api/v1/auth/admin-reauth",
-                json={"password": test_pw, "totp_code": pyotp.TOTP(secret_1).now()},
-                headers=csrf,
-            )
+            assert old_access
+            assert (await client.get("/api/v1/admin/analytics")).status_code == 200
+
+            # Logout revokes session sid immediately
+            await client.post("/api/v1/auth/logout", headers=csrf)
+            assert (await client.get("/api/v1/admin/analytics", cookies={"aurelia_access": old_access})).status_code == 401
+
+            # Password-only reauth works cleanly for new session
+            csrf = await _admin_login(client, email=test_email, password=test_pw)
+            reauth_res = await client.post("/api/v1/auth/admin-reauth", json={"password": test_pw}, headers=csrf)
             assert reauth_res.status_code == 200
-
-            enroll_start = await client.post("/api/v1/auth/mfa/enroll", headers=csrf)
-            assert enroll_start.status_code == 200
-            uri = enroll_start.json()["provisioning_uri"]
-            new_secret = uri.split("secret=")[1].split("&")[0]
-            confirm = await client.post(
-                "/api/v1/auth/mfa/confirm",
-                json={"code": pyotp.TOTP(new_secret).now()},
-                headers=csrf,
-            )
-            assert confirm.status_code == 200
-            recovery_codes = confirm.json()["recovery_codes"]
-            assert len(recovery_codes) == 8
-
-            # Prior session invalidated by enrollment
-            if old_access:
-                assert (await client.get("/api/v1/auth/me", cookies={"aurelia_access": old_access})).status_code == 401
-
-            # Single-use recovery code login + replay rejection
-            client.cookies.clear()
-            csrf_r = await _csrf(client)
-            rlogin = await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf_r)
-            assert rlogin.status_code == 200
-            rec_ok = await client.post("/api/v1/auth/mfa-recover", json={"recovery_code": recovery_codes[0]}, headers=csrf_r)
-            assert rec_ok.status_code == 200
             target_access = client.cookies.get("aurelia_access")
             assert target_access
 
-            client.cookies.clear()
-            csrf_r2 = await _csrf(client)
-            await client.post("/api/v1/auth/login", json={"email": test_email, "password": test_pw}, headers=csrf_r2)
-            rec_replay = await client.post("/api/v1/auth/mfa-recover", json={"recovery_code": recovery_codes[0]}, headers=csrf_r2)
-            assert rec_replay.status_code == 401
-
-        # Super admin resets target admin MFA -> revokes target active sessions immediately
+        # Super admin password-only login & deactivating target admin revokes target sessions immediately
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as super_client:
-            s_csrf, s_secret = await _admin_mfa_login(
+            s_csrf = await _admin_login(
                 super_client,
                 email=ephemeral_super_admin["email"],
                 password=ephemeral_super_admin["password"],
             )
             s_reauth = await super_client.post(
                 "/api/v1/auth/admin-reauth",
-                json={"password": ephemeral_super_admin["password"], "totp_code": pyotp.TOTP(s_secret).now()},
+                json={"password": ephemeral_super_admin["password"]},
                 headers=s_csrf,
             )
             assert s_reauth.status_code == 200
-            reset_res = await super_client.post(f"/api/v1/admin/admins/{admin_id}/reset-mfa", headers=s_csrf)
-            assert reset_res.status_code == 200
-            assert "totp_provisioning_uri" in reset_res.json()
+            deact = await super_client.patch(f"/api/v1/admin/admins/{admin_id}", json={"is_active": False}, headers=s_csrf)
+            assert deact.status_code == 200
             assert (await super_client.get("/api/v1/auth/me", cookies={"aurelia_access": target_access})).status_code == 401
     finally:
         async with AsyncSessionLocal() as db:
@@ -865,20 +786,20 @@ async def test_rbac_idor_bola_and_password_reset_session_revocation(ephemeral_su
 
         # 2. Regular admin blocked from super-admin endpoints; super_admin self-demotion blocked; deactivation revokes session
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as ra_client:
-            ra_csrf, _ = await _admin_mfa_login(ra_client, email=reg_admin_email, password=pw)
+            ra_csrf = await _admin_login(ra_client, email=reg_admin_email, password=pw)
             ra_access = ra_client.cookies.get("aurelia_access")
             assert (await ra_client.get("/api/v1/admin/admins")).status_code == 403
             assert (await ra_client.post(f"/api/v1/admin/admins/{reg_admin_id}/reset-mfa", headers=ra_csrf)).status_code == 403
 
             async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as sa_client:
-                sa_csrf, sa_secret = await _admin_mfa_login(
+                sa_csrf = await _admin_login(
                     sa_client,
                     email=ephemeral_super_admin["email"],
                     password=ephemeral_super_admin["password"],
                 )
                 sa_reauth = await sa_client.post(
                     "/api/v1/auth/admin-reauth",
-                    json={"password": ephemeral_super_admin["password"], "totp_code": pyotp.TOTP(sa_secret).now()},
+                    json={"password": ephemeral_super_admin["password"]},
                     headers=sa_csrf,
                 )
                 assert sa_reauth.status_code == 200

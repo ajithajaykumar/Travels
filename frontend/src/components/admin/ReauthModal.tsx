@@ -9,7 +9,6 @@ interface ReauthModalProps {
 
 export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
   const [password, setPassword] = useState('');
-  const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -22,13 +21,9 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
     try {
       await apiRequest('/auth/admin-reauth', {
         method: 'POST',
-        body: JSON.stringify({
-          password,
-          ...(totpCode.trim() ? { totp_code: totpCode.trim() } : {}),
-        }),
+        body: JSON.stringify({ password }),
       });
       setPassword('');
-      setTotpCode('');
       onVerified();
       onClose();
     } catch (err) {
@@ -54,16 +49,6 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
             placeholder="Admin Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
-          />
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="\d{6}"
-            maxLength={6}
-            placeholder="6-Digit MFA Code (only if MFA enabled)"
-            value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
             className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
           />
           <div className="flex gap-2 justify-end pt-2">

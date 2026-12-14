@@ -73,7 +73,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /app/uploads
       SECURITY_LOG_FILE: /app/logs/security.log
-      ADMIN_MFA_REQUIRED: ${ADMIN_MFA_REQUIRED:-true}
+      ADMIN_MFA_REQUIRED: ${ADMIN_MFA_REQUIRED:-false}
     depends_on:
       postgres:
         condition: service_healthy

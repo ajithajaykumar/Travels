@@ -16,16 +16,15 @@ function runBackendPy(script: string, args: string[] = []): string {
   }).trim();
 }
 
-function createTempAdmin(): { email: string; password: string; secret: string } {
+function createTempAdmin(): { email: string; password: string } {
   const email = `e2e-admin-${Date.now()}@example.com`;
   const password = 'E2eSuper!Admin2026#';
   const py = [
-    'import asyncio, json, pyotp, sys',
+    'import asyncio, sys',
     'from app.db.session import AsyncSessionLocal',
     'from app.models import User',
-    'from app.core.security import encrypt_mfa_secret, generate_totp_secret, hash_password',
+    'from app.core.security import hash_password',
     'async def main():',
-    '    secret = generate_totp_secret()',
     '    async with AsyncSessionLocal() as db:',
     '        db.add(User(',
     '            email=sys.argv[1].lower(),',
@@ -35,19 +34,13 @@ function createTempAdmin(): { email: string; password: string; secret: string } 
     '            role="super_admin",',
     '            is_active=True,',
     '            email_verified=True,',
-    '            mfa_enabled=True,',
-    '            mfa_secret_encrypted=encrypt_mfa_secret(secret),',
+    '            mfa_enabled=False,',
     '        ))',
     '        await db.commit()',
-    '    print(json.dumps({"secret": secret, "totp": pyotp.TOTP(secret).now()}))',
     'asyncio.run(main())',
   ].join('\n');
-  const out = JSON.parse(runBackendPy(py, [email, password])) as { secret: string };
-  return { email, password, secret: out.secret };
-}
-
-function getTotpFromSecret(secret: string): string {
-  return runBackendPy('import pyotp, sys; print(pyotp.TOTP(sys.argv[1]).now())', [secret]);
+  runBackendPy(py, [email, password]);
+  return { email, password };
 }
 
 function cleanupTempAdmin(email: string): void {
@@ -102,19 +95,15 @@ test.describe('Admin Portal (http://127.0.0.1:5174) & Cross-Site E2E', () => {
         email: uniqueEmail,
       });
 
-      // Admin logs into :5174 with mandatory MFA verification
-      const loginTotp = getTotpFromSecret(tempAdmin.secret);
+      // Admin logs into :5174 with email + password only (no MFA prompt)
       await adminPage.goto(`${ADMIN_URL}/admin/login`, { waitUntil: 'domcontentloaded' });
       await adminPage.getByLabel('Admin Email').fill(tempAdmin.email);
       await adminPage.getByLabel('Password').fill(tempAdmin.password);
       await adminPage.getByRole('button', { name: 'Sign in' }).click();
 
-      await expect(adminPage.getByRole('heading', { name: 'Two-Factor Verification' })).toBeVisible();
-      await adminPage.getByLabel('Authenticator code').fill(loginTotp);
-      await adminPage.getByRole('button', { name: 'Verify & Open Admin' }).click();
-
       await expect(adminPage).toHaveURL(/\/admin$/);
       await expect(adminPage.getByRole('heading', { name: 'Command Center' })).toBeVisible();
+      await expect(adminPage.getByText('Two-Factor Verification')).toHaveCount(0);
 
       // Verify Audit Logs and Alerts sidebar items are removed
       const sidebar = adminPage.locator('aside').first();
@@ -135,13 +124,13 @@ test.describe('Admin Portal (http://127.0.0.1:5174) & Cross-Site E2E', () => {
       await adminPage.goBack();
       await expect(adminPage).toHaveURL(/\/admin$/);
 
-      // Navigate to Settings and verify ReauthModal prompts password + TOTP cleanly on Save Settings
+      // Navigate to Settings and verify ReauthModal prompts password only cleanly on Save Settings
       await sidebar.getByRole('button', { name: 'Settings' }).click();
       await expect(adminPage).toHaveURL(/\/admin\/settings$/);
       await adminPage.getByRole('button', { name: 'Save Settings' }).click();
       await expect(adminPage.getByRole('heading', { name: 'Confirm Administrator Identity' })).toBeVisible();
       await adminPage.getByPlaceholder('Admin Password').fill(tempAdmin.password);
-      await adminPage.getByPlaceholder('6-Digit MFA Code (only if MFA enabled)').fill(getTotpFromSecret(tempAdmin.secret));
+      await expect(adminPage.getByPlaceholder(/MFA/i)).toHaveCount(0);
       await adminPage.getByRole('button', { name: 'Authorize' }).click();
       await expect(adminPage.getByText('System settings saved.')).toBeVisible();
       await adminPage.goBack();

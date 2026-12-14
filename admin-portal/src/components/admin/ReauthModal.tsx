@@ -9,7 +9,6 @@ interface ReauthModalProps {
 
 export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
   const [password, setPassword] = useState('');
-  const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -22,10 +21,9 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
     try {
       await apiRequest('/auth/admin-reauth', {
         method: 'POST',
-        body: JSON.stringify({ password, totp_code: totpCode }),
+        body: JSON.stringify({ password }),
       });
       setPassword('');
-      setTotpCode('');
       onVerified();
       onClose();
     } catch (err) {
@@ -41,7 +39,7 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
         <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Security Check</p>
         <h3 className="text-xl font-bold text-slate-900">Confirm Administrator Identity</h3>
         <p className="text-xs text-slate-600">
-          This sensitive action requires your password and 6-digit TOTP MFA code.
+          Enter your admin password to authorize this sensitive change.
         </p>
         {error && <p className="text-xs text-rose-600">{error}</p>}
         <form onSubmit={submit} className="space-y-3">
@@ -51,17 +49,6 @@ export function ReauthModal({ open, onClose, onVerified }: ReauthModalProps) {
             placeholder="Admin Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
-          />
-          <input
-            type="text"
-            inputMode="numeric"
-            pattern="\d{6}"
-            maxLength={6}
-            required
-            placeholder="6-Digit MFA Code"
-            value={totpCode}
-            onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
             className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900"
           />
           <div className="flex gap-2 justify-end pt-2">

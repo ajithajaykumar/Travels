@@ -1,5 +1,5 @@
 import { motion } from 'framer-motion';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -395,14 +395,9 @@ export function ResetPasswordPage() {
 export function AdminLoginPage() {
   const { setUser, refreshUser } = useAuth();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
 
-  const [step, setStep] = useState<'credentials' | 'mfa'>(params.get('mfa') === '1' ? 'mfa' : 'credentials');
-  const [useRecovery, setUseRecovery] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [totpCode, setTotpCode] = useState('');
-  const [recoveryCode, setRecoveryCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -427,62 +422,14 @@ export function AdminLoginPage() {
     }
     setLoading(true);
     try {
-      const res = await apiRequest<{ user: User | null; mfa_required: boolean }>('/auth/login', {
+      await apiRequest<{ user: User | null }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email: trimmedEmail, password }),
-      });
-      if (res.mfa_required) {
-        setStep('mfa');
-      } else {
-        await verifyServerSessionAndEnter();
-      }
-    } catch (err) {
-      setUser(null);
-      setError(err instanceof ApiError ? err.detail : 'Authentication failed.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleMfa = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (useRecovery) {
-      const cleaned = recoveryCode.trim();
-      if (!/^[A-Za-z0-9-]{8,24}$/.test(cleaned)) {
-        setError('Enter a valid backup recovery code.');
-        return;
-      }
-      setLoading(true);
-      try {
-        await apiRequest<{ user: User | null }>('/auth/mfa-recover', {
-          method: 'POST',
-          body: JSON.stringify({ recovery_code: cleaned }),
-        });
-        await verifyServerSessionAndEnter();
-      } catch (err) {
-        setUser(null);
-        setError(err instanceof ApiError ? err.detail : 'Invalid MFA recovery code.');
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (!/^\d{6}$/.test(totpCode.trim())) {
-      setError('Enter a valid 6-digit verification code.');
-      return;
-    }
-    setLoading(true);
-    try {
-      await apiRequest<{ user: User | null }>('/auth/mfa-verify', {
-        method: 'POST',
-        body: JSON.stringify({ code: totpCode.trim() }),
       });
       await verifyServerSessionAndEnter();
     } catch (err) {
       setUser(null);
-      setError(err instanceof ApiError ? err.detail : 'Invalid MFA code.');
+      setError(err instanceof ApiError ? err.detail : 'Authentication failed.');
     } finally {
       setLoading(false);
     }
@@ -497,106 +444,49 @@ export function AdminLoginPage() {
       >
         <div className="flex items-center gap-3">
           <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700 border border-blue-200">
-            {step === 'credentials' ? <ShieldCheck className="h-5 w-5" /> : <KeyRound className="h-5 w-5" />}
+            <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
             <p className="text-xs font-semibold uppercase tracking-wider text-blue-700">Protected Console</p>
-            <h1 className="text-xl font-bold text-slate-900">
-              {step === 'credentials' ? 'Admin Login' : 'Two-Factor Verification'}
-            </h1>
+            <h1 className="text-xl font-bold text-slate-900">Admin Login</h1>
           </div>
         </div>
 
         {error && <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
-        {step === 'credentials' ? (
-          <form onSubmit={handleCredentials} className="space-y-4">
-            <div>
-              <label htmlFor="admin-email" className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
-              <input
-                id="admin-email"
-                type="email"
-                required
-                autoComplete="username"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="admin-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
-              <input
-                id="admin-password"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading}
-              className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
-            >
-              {loading ? 'Verifying...' : 'Sign in'}
-            </button>
-          </form>
-        ) : (
-          <form onSubmit={handleMfa} className="space-y-4">
-            <p className="text-xs text-slate-600">
-              {useRecovery
-                ? 'Enter one of your single-use administrator backup recovery codes.'
-                : 'Enter the 6-digit TOTP verification code from your authenticator app.'}
-            </p>
-            {useRecovery ? (
-              <input
-                type="text"
-                maxLength={24}
-                aria-label="Backup recovery code"
-                required
-                autoFocus
-                value={recoveryCode}
-                onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
-                placeholder="XXXX-XXXX"
-                className="h-12 w-full rounded-xl border border-slate-300 bg-slate-50 text-center font-mono text-lg font-bold tracking-widest text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            ) : (
-              <input
-                type="text"
-                inputMode="numeric"
-                pattern="\d{6}"
-                maxLength={6}
-                aria-label="Authenticator code"
-                autoComplete="one-time-code"
-                required
-                autoFocus
-                value={totpCode}
-                onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, ''))}
-                placeholder="000000"
-                className="h-14 w-full rounded-xl border border-slate-300 bg-slate-50 text-center text-2xl font-bold tracking-[0.4em] text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            )}
-            <button
-              type="submit"
-              disabled={loading}
-              className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
-            >
-              {loading ? 'Authorizing...' : 'Verify & Open Admin'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setError(null);
-                setUseRecovery((prev) => !prev);
-              }}
-              className="w-full text-center text-xs font-semibold text-blue-700 hover:underline"
-            >
-              {useRecovery ? 'Use authenticator app code instead' : 'Lost authenticator? Use backup recovery code'}
-            </button>
-          </form>
-        )}
+        <form onSubmit={handleCredentials} className="space-y-4">
+          <div>
+            <label htmlFor="admin-email" className="mb-1 block text-xs font-semibold text-slate-700">Admin Email</label>
+            <input
+              id="admin-email"
+              type="email"
+              required
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+          <div>
+            <label htmlFor="admin-password" className="mb-1 block text-xs font-semibold text-slate-700">Password</label>
+            <input
+              id="admin-password"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={loading}
+            className="h-11 w-full rounded-xl bg-blue-700 text-sm font-semibold text-white hover:bg-blue-800"
+          >
+            {loading ? 'Verifying...' : 'Sign in'}
+          </button>
+        </form>
       </motion.div>
     </div>
   );

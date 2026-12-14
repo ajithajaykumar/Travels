@@ -203,7 +203,6 @@ export default function AdminDashboard() {
     image_url: '/images/india-route-agra.webp',
   });
   const [newAdmin, setNewAdmin] = useState({ email: '', full_name: '', password: '', role: 'admin' });
-  const [createdTotpUri, setCreatedTotpUri] = useState<string | null>(null);
 
   const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
   const [bookingForm, setBookingForm] = useState<Record<string, string | number>>({});
@@ -2256,21 +2255,15 @@ export default function AdminDashboard() {
           {/* 11. ADMIN ACCOUNTS */}
           {active === 'admins' && (
             <div className="space-y-6">
-              {createdTotpUri && (
-                <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-xs text-blue-900 break-all">
-                  <strong>Provision MFA URI:</strong> {createdTotpUri}
-                </div>
-              )}
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const createAdmin = async () => {
                     try {
-                      const res = await apiRequest<{ totp_provisioning_uri: string }>('/admin/admins', {
+                      await apiRequest('/admin/admins', {
                         method: 'POST',
                         body: JSON.stringify(newAdmin),
                       });
-                      setCreatedTotpUri(res.totp_provisioning_uri);
                       setMsg('Admin created.');
                       loadModule('admins');
                     } catch (ex) {
