@@ -967,6 +967,16 @@ async def admin_update_admin(
     if not target:
         raise HTTPException(status_code=404, detail="Admin account not found.")
     role_changed = payload.role is not None and payload.role != target.role
+    demoting = role_changed and payload.role != "super_admin"
+    if target.role == "super_admin" and (payload.is_active is False or demoting):
+        active_super_admins = await db.scalar(
+            select(func.count(User.id)).where(User.role == "super_admin", User.is_active.is_(True))
+        ) or 0
+        if active_super_admins <= 1:
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot deactivate or demote the last active super administrator.",
+            )
     if payload.role is not None:
         target.role = payload.role
     if payload.is_active is not None:

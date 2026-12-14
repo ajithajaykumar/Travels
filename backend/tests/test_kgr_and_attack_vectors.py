@@ -26,27 +26,23 @@ async def _get_csrf(client: AsyncClient) -> dict[str, str]:
 
 
 async def _login_admin(admin_client: AsyncClient) -> dict[str, str]:
+    # Admin login is password-only by default (ADMIN_MFA_REQUIRED=false). The TOTP MFA
+    # path still exists and is exercised by the MFA-specific tests when it is enabled.
     csrf = await _get_csrf(admin_client)
+    async with AsyncSessionLocal() as db:
+        adm = await db.scalar(select(User).where(User.email == settings.BOOTSTRAP_ADMIN_EMAIL.lower()))
+        adm.failed_login_attempts = 0
+        adm.locked_until = None
+        await db.commit()
     res1 = await admin_client.post(
         "/api/v1/auth/login",
         json={"email": settings.BOOTSTRAP_ADMIN_EMAIL, "password": settings.BOOTSTRAP_ADMIN_PASSWORD},
         headers=csrf,
     )
     assert res1.status_code == 200, res1.text
-    assert res1.json()["mfa_required"] is True
-
-    async with AsyncSessionLocal() as db:
-        adm = await db.scalar(select(User).where(User.email == settings.BOOTSTRAP_ADMIN_EMAIL.lower()))
-        adm.mfa_last_timestep = None
-        adm.failed_login_attempts = 0
-        adm.locked_until = None
-        secret = decrypt_mfa_secret(adm.mfa_secret_encrypted)
-        await db.commit()
-
-    code = pyotp.TOTP(secret).now()
-    res2 = await admin_client.post("/api/v1/auth/mfa-verify", json={"code": code}, headers=csrf)
-    assert res2.status_code == 200, res2.text
-    return {"X-CSRF-Token": res2.json()["csrf_token"]}
+    body = res1.json()
+    assert body["mfa_required"] is False
+    return {"X-CSRF-Token": body["csrf_token"]}
 
 
 async def _create_and_login_customer(client: AsyncClient, email: str, password: str) -> dict[str, str]:
@@ -174,6 +170,10 @@ async def test_unauthenticated_booking_blocked_and_duplicate_register_rejected(m
             await db.commit()
 
 
+@pytest.mark.skipif(
+    not settings.ADMIN_MFA_REQUIRED,
+    reason="Admin MFA disabled (password-only login); set ADMIN_MFA_REQUIRED=true to run.",
+)
 @pytest.mark.asyncio
 async def test_admin_mfa_brute_force_lockout():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

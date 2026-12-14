@@ -92,7 +92,7 @@ async def _dispatch_mobile_message(
                 logger.info(
                     "[WHATSAPP BRIDGE] Sent From=%s To=%s Ref=%s",
                     settings.ADMIN_WHATSAPP_NUMBER,
-                    normalized_phone,
+                    mask_phone(normalized_phone),
                     booking_reference,
                 )
                 return "sent"
@@ -101,7 +101,7 @@ async def _dispatch_mobile_message(
                     "[WHATSAPP BRIDGE] Device not linked for %s (Ref=%s, To=%s)",
                     settings.ADMIN_WHATSAPP_NUMBER,
                     booking_reference,
-                    normalized_phone,
+                    mask_phone(normalized_phone),
                 )
                 return "needs_linking"
             logger.warning("WhatsApp bridge returned status %s for booking %s", res.status_code, booking_reference)
