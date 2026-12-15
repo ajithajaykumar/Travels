@@ -9,16 +9,7 @@ import { useSiteData } from '../context/SiteDataContext';
 import { apiErrorMessage, apiRequest } from '../lib/api';
 import { rememberBooking } from '../lib/bookingHistory';
 import { formatMoney, getBookingPhone } from '../lib/format';
-import type { Booking, BookingStatus } from '../types';
-
-interface PhoneBookingSummary {
-  booking_reference: string;
-  travel_date: string;
-  pickup_time: string;
-  trip_type: string;
-  status: BookingStatus;
-  created_at: string;
-}
+import type { Booking } from '../types';
 
 export default function TrackBookingPage() {
   const { data } = useSiteData();
@@ -29,13 +20,6 @@ export default function TrackBookingPage() {
   const initialPhone = statePhone || params.get('phone') || '';
   const [refCode, setRefCode] = useState(params.get('ref') || '');
   const [mobile, setMobile] = useState(initialPhone);
-  const [findPhone, setFindPhone] = useState(initialPhone);
-  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpNotice, setOtpNotice] = useState<string | null>(null);
-  const [phoneMatches, setPhoneMatches] = useState<PhoneBookingSummary[]>([]);
-  const [findingByPhone, setFindingByPhone] = useState(false);
-  const [findPhoneError, setFindPhoneError] = useState<string | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -65,61 +49,6 @@ export default function TrackBookingPage() {
     if (r && p && !recoveryMode) performLookup(r, p);
   }, [params, recoveryMode, statePhone]);
 
-  const handleRequestPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setFindPhoneError(null);
-    setOtpNotice(null);
-    setPhoneMatches([]);
-    setFindingByPhone(true);
-    try {
-      const res = await apiRequest<{ challenge_id: string; expires_in_seconds: number; message: string }>(
-        '/bookings/find-by-phone/request-otp',
-        {
-          method: 'POST',
-          body: JSON.stringify({ customer_phone: findPhone.trim() }),
-        }
-      );
-      setOtpChallengeId(res.challenge_id);
-      setOtpCode('');
-      setOtpNotice(res.message);
-    } catch (err) {
-      setFindPhoneError(apiErrorMessage(err, 'Unable to send verification OTP.'));
-    } finally {
-      setFindingByPhone(false);
-    }
-  };
-
-  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otpChallengeId) return;
-    setFindPhoneError(null);
-    setPhoneMatches([]);
-    setFindingByPhone(true);
-    try {
-      const res = await apiRequest<PhoneBookingSummary[]>('/bookings/find-by-phone', {
-        method: 'POST',
-        body: JSON.stringify({
-          customer_phone: findPhone.trim(),
-          challenge_id: otpChallengeId,
-          otp_code: otpCode.trim(),
-        }),
-      });
-      setPhoneMatches(res);
-      setOtpChallengeId(null);
-      setOtpCode('');
-      setOtpNotice(null);
-      res.forEach((item) => rememberBooking({ reference: item.booking_reference, travelDate: item.travel_date }));
-      if (res.length === 1) {
-        setRefCode(res[0].booking_reference);
-        setMobile(findPhone.trim());
-      }
-    } catch (err) {
-      setFindPhoneError(apiErrorMessage(err, 'Invalid or expired verification code.'));
-    } finally {
-      setFindingByPhone(false);
-    }
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     performLookup(refCode.trim(), mobile.trim());
@@ -135,111 +64,6 @@ export default function TrackBookingPage() {
           <h1 className="mt-1 text-3xl sm:text-4xl font-bold text-slate-900">Track Your Cab Booking</h1>
           <Link to="/booking-history" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 hover:underline">Booking history</Link>
         </div>
-
-        <form onSubmit={otpChallengeId ? handleVerifyPhoneOtp : handleRequestPhoneOtp} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-card space-y-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">Find Reference ID by Mobile Number (OTP Verified)</h2>
-            <p className="mt-0.5 text-xs text-slate-600">
-              Verify ownership of your mobile number with a one-time 6-digit OTP before viewing booking references.
-            </p>
-          </div>
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div className="flex-1">
-              <label htmlFor="find-reference-phone" className="mb-1.5 block text-xs font-semibold text-slate-700">Registered Mobile Number</label>
-              <input
-                id="find-reference-phone"
-                type="tel"
-                required
-                disabled={Boolean(otpChallengeId)}
-                value={findPhone}
-                onChange={(e) => setFindPhone(e.target.value)}
-                placeholder="Enter 10-digit mobile number"
-                className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
-              />
-            </div>
-            {otpChallengeId && (
-              <div className="sm:w-44">
-                <label htmlFor="find-reference-otp" className="mb-1.5 block text-xs font-semibold text-slate-700">6-Digit OTP</label>
-                <input
-                  id="find-reference-otp"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  required
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-center font-mono text-sm font-bold tracking-widest text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-            )}
-            <button
-              type="submit"
-              disabled={findingByPhone}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-slate-900 px-5 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-              <Phone className="h-4 w-4" />
-              {findingByPhone
-                ? 'Please wait...'
-                : otpChallengeId
-                  ? 'Verify OTP & Show Reference ID'
-                  : 'Send Verification OTP'}
-            </button>
-          </div>
-
-          {otpChallengeId && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>{otpNotice || 'Enter the 6-digit OTP sent to your mobile number.'}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setOtpChallengeId(null);
-                  setOtpCode('');
-                  setOtpNotice(null);
-                  setFindPhoneError(null);
-                }}
-                className="font-semibold text-blue-700 hover:underline"
-              >
-                Change mobile / Reset
-              </button>
-            </div>
-          )}
-
-          {findPhoneError && <p role="alert" className="text-sm text-rose-700">{findPhoneError}</p>}
-
-          {phoneMatches.length > 0 && (
-            <div className="space-y-2.5 border-t border-slate-200 pt-4">
-              {phoneMatches.map((item) => (
-                <div
-                  key={item.booking_reference}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-blue-800">{item.booking_reference}</span>
-                      <StatusBadge status={item.status} />
-                    </div>
-                    <p className="text-xs text-slate-600">
-                      {item.trip_type.toUpperCase()} · Pickup {item.travel_date} at {item.pickup_time.slice(0, 5)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRefCode(item.booking_reference);
-                      setMobile(findPhone.trim());
-                      void performLookup(item.booking_reference, findPhone.trim());
-                    }}
-                    className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
-                  >
-                    View Tracking Status
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </form>
 
         <form onSubmit={handleSubmit} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-card space-y-4">
           <div>
@@ -302,7 +126,7 @@ export default function TrackBookingPage() {
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() => void performLookup(booking.booking_reference, mobile.trim() || findPhone.trim())}
+                  onClick={() => void performLookup(booking.booking_reference, mobile.trim())}
                   className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                 >
                   Refresh

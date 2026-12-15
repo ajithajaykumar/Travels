@@ -1,4 +1,4 @@
-import { ArrowRight, CalendarDays, Phone, Search } from 'lucide-react';
+import { ArrowRight, CalendarDays, Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../components/Footer';
@@ -27,10 +27,7 @@ function dateLabel(value: string): string {
 export default function BookingHistoryPage() {
   const [savedBookings, setSavedBookings] = useState(getSavedBookings);
   const [mobile, setMobile] = useState('');
-  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
-  const [otpCode, setOtpCode] = useState('');
-  const [otpNotice, setOtpNotice] = useState<string | null>(null);
-  const [matches, setMatches] = useState<PhoneBookingSummary[]>([]);
+  const [matches, setMatches] = useState<PhoneBookingSummary[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
@@ -40,53 +37,25 @@ export default function BookingHistoryPage() {
     return () => window.removeEventListener('storage', sync);
   }, []);
 
-  const handleRequestOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handlePhoneSearch = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (searching) return;
     setSearchError(null);
-    setOtpNotice(null);
-    setMatches([]);
+    setMatches(null);
     setSearching(true);
     try {
-      const res = await apiRequest<{ challenge_id: string; expires_in_seconds: number; message: string }>(
-        '/bookings/find-by-phone/request-otp',
-        {
-          method: 'POST',
-          body: JSON.stringify({ customer_phone: mobile.trim() }),
-        }
-      );
-      setOtpChallengeId(res.challenge_id);
-      setOtpCode('');
-      setOtpNotice(res.message);
-    } catch (err) {
-      setSearchError(apiErrorMessage(err, 'Unable to send verification OTP.'));
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otpChallengeId) return;
-    setSearchError(null);
-    setMatches([]);
-    setSearching(true);
-    try {
-      const res = await apiRequest<PhoneBookingSummary[]>('/bookings/find-by-phone', {
+      const res = await apiRequest<PhoneBookingSummary[]>('/bookings/history-by-phone', {
         method: 'POST',
         body: JSON.stringify({
           customer_phone: mobile.trim(),
-          challenge_id: otpChallengeId,
-          otp_code: otpCode.trim(),
+          saved_references: getSavedBookings().map(({ reference }) => reference),
         }),
       });
       setMatches(res);
-      setOtpChallengeId(null);
-      setOtpCode('');
-      setOtpNotice(null);
-      res.forEach((item) => rememberBooking({ reference: item.booking_reference, travelDate: item.travel_date }));
+      [...res].reverse().forEach((item) => rememberBooking({ reference: item.booking_reference, travelDate: item.travel_date }));
       setSavedBookings(getSavedBookings());
     } catch (err) {
-      setSearchError(apiErrorMessage(err, 'Invalid or expired verification code.'));
+      setSearchError(apiErrorMessage(err, 'Unable to find bookings. Please try again.'));
     } finally {
       setSearching(false);
     }
@@ -103,10 +72,10 @@ export default function BookingHistoryPage() {
           <Link to="/track" className={actionClass}><Search className="h-4 w-4" aria-hidden="true" /> Track by reference</Link>
         </header>
 
-        <form onSubmit={otpChallengeId ? handleVerifyOtp : handleRequestOtp} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+        <form onSubmit={handlePhoneSearch} className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5">
           <div>
-            <h2 className="text-lg font-bold text-slate-900">Find booking by mobile number (OTP Verified)</h2>
-            <p className="mt-1 text-sm text-slate-600">Verify your mobile number with a one-time 6-digit OTP to view your reference ID.</p>
+            <h2 className="text-lg font-bold text-slate-900">Find bookings by mobile number</h2>
+            <p className="mt-1 text-sm text-slate-600">Enter the mobile number you used when booking.</p>
           </div>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="flex-1">
@@ -114,60 +83,36 @@ export default function BookingHistoryPage() {
               <input
                 id="history-mobile"
                 type="tel"
+                autoComplete="tel"
                 required
-                disabled={Boolean(otpChallengeId)}
+                minLength={8}
+                maxLength={32}
+                disabled={searching}
                 value={mobile}
-                onChange={(e) => setMobile(e.target.value)}
+                onChange={(event) => {
+                  setMobile(event.target.value);
+                  setMatches(null);
+                  setSearchError(null);
+                }}
                 placeholder="Enter 10-digit mobile number"
                 className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-100"
               />
             </div>
-            {otpChallengeId && (
-              <div className="sm:w-44">
-                <label htmlFor="history-otp" className="mb-1.5 block text-xs font-semibold text-slate-700">6-Digit OTP</label>
-                <input
-                  id="history-otp"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="\d{6}"
-                  maxLength={6}
-                  required
-                  value={otpCode}
-                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                  placeholder="000000"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-center font-mono text-sm font-bold tracking-widest text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </div>
-            )}
             <button
               type="submit"
               disabled={searching}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800"
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-blue-700 px-5 text-sm font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
             >
-              <Phone className="h-4 w-4" aria-hidden="true" />
-              {searching ? 'Please wait...' : otpChallengeId ? 'Verify OTP & Show Reference ID' : 'Send Verification OTP'}
+              <Search className="h-4 w-4" aria-hidden="true" />
+              {searching ? 'Finding bookings…' : 'Find bookings'}
             </button>
           </div>
-          {otpChallengeId && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-              <span>{otpNotice || 'Enter the 6-digit OTP sent to your mobile number.'}</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setOtpChallengeId(null);
-                  setOtpCode('');
-                  setOtpNotice(null);
-                  setSearchError(null);
-                }}
-                className="font-semibold text-blue-700 hover:underline"
-              >
-                Change mobile / Reset
-              </button>
-            </div>
-          )}
           {searchError && <p role="alert" className="text-sm text-rose-700">{searchError}</p>}
-          {matches.length > 0 && (
-            <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50">
+          {matches?.length === 0 && (
+            <p role="status" className="text-sm text-slate-600">No matching bookings found. If you need help finding your reference, contact KGR Travels.</p>
+          )}
+          {matches && matches.length > 0 && (
+            <ul aria-label="Matching bookings" className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50">
               {matches.map((item) => (
                 <li key={item.booking_reference} className="flex flex-wrap items-center justify-between gap-4 p-4">
                   <div className="min-w-0 space-y-1">

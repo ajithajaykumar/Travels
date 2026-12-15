@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, Numeric, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, Numeric, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,6 +28,8 @@ class Vehicle(Base):
     daily_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     airport_flat_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     per_km_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    ac_surcharge: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, server_default=text("0"))
+    osrm_per_km_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     is_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     image_url: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -41,6 +43,7 @@ class Vehicle(Base):
         CheckConstraint("passenger_capacity > 0", name="ck_vehicle_passengers"),
         CheckConstraint("luggage_capacity >= 0", name="ck_vehicle_luggage"),
         CheckConstraint("hourly_rate >= 0 AND daily_rate >= 0 AND airport_flat_rate >= 0", name="ck_vehicle_rates"),
+        CheckConstraint("ac_surcharge >= 0 AND osrm_per_km_rate >= 0", name="ck_vehicle_optional_rates"),
     )
 
 

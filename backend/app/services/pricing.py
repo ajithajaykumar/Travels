@@ -24,6 +24,8 @@ def compute_authoritative_quote(
     pickup_time: time,
     pricing_rule: Optional[PricingRule],
     destination: Optional[Destination],
+    route_distance_km: Decimal | None = None,
+    cabin_preference: str | None = None,
 ) -> Decimal:
     """Compute booking price exclusively from server-side database rates."""
     multiplier = pricing_rule.multiplier if pricing_rule else Decimal("1.000")
@@ -44,8 +46,13 @@ def compute_authoritative_quote(
         else:
             base = vehicle.hourly_rate * Decimal(min_hours)
     else:  # outstation
-        if destination is not None:
-            distance_charge = Decimal(destination.distance_km) * vehicle.per_km_rate
+        rate_per_km = vehicle.per_km_rate
+        if route_distance_km is not None and vehicle.osrm_per_km_rate is not None:
+            rate_per_km = vehicle.osrm_per_km_rate
+        if route_distance_km is None and destination is not None:
+            route_distance_km = Decimal(destination.distance_km)
+        if route_distance_km is not None:
+            distance_charge = route_distance_km * rate_per_km
             base = max(distance_charge, vehicle.daily_rate * Decimal(days))
         else:
             base = vehicle.daily_rate * Decimal(days)
@@ -56,4 +63,8 @@ def compute_authoritative_quote(
     if pickup_time.hour >= 22 or pickup_time.hour < 6:
         total = total * (Decimal("1") + night_pct / Decimal("100"))
 
-    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return (total + get_ac_surcharge(vehicle, cabin_preference)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def get_ac_surcharge(vehicle: Vehicle, cabin_preference: str | None) -> Decimal:
+    return vehicle.ac_surcharge if cabin_preference == "AC" and vehicle.ac_surcharge is not None else Decimal("0")

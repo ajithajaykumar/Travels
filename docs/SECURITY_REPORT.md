@@ -28,7 +28,7 @@ Following the initial hardening pass, this final security remediation pass addre
 ### Priority 2: OTP-Verified `/api/v1/bookings/find-by-phone` (`High` -> `VERIFIED`)
 - **Gap Found**: Entering only a phone number on `/api/v1/bookings/find-by-phone` returned booking references, trip types, dates, pickup times, and statuses without verifying phone ownership.
 - **Impact on Existing Functionality**:
-  - **Guest "Find Reference by Mobile" UX changed intentionally**: Customers on `/track` (`TrackBookingPage.tsx`) and `/booking-history` (`BookingHistoryPage.tsx`) must now click **Send Verification OTP**, receive a 6-digit OTP via `send_booking_lookup_otp`, and submit the OTP before booking references are displayed.
+  - Booking History now uses `/api/v1/bookings/history-by-phone` without an OTP. The response is scoped to the requester’s saved guest references or account bookings. Phone-only lookup is available in the loopback development preview with `DEMO_BOOKING_PHONE_LOOKUP=true`. The older OTP endpoints still require verification for clients that use them.
   - Direct status tracking via `POST /api/v1/bookings/lookup` (`booking_reference` + `customer_phone`) continues to work without an OTP step.
 - **Fixes Implemented**:
   - Added `BookingLookupOtp` model (`backend/app/models/user.py`, migration `a4b8c2d91e30`) with `challenge_id`, `phone_hash`, `otp_hash` (HMAC-SHA256 via `compute_otp_hmac` / `verify_otp_hmac`), `attempts`, `expires_at`, and `used_at`.
@@ -102,7 +102,7 @@ Following the initial hardening pass, this final security remediation pass addre
 
 Before deploying to production (AWS / VPS), the following blockers must be resolved by the operator:
 
-1. **No Live OTP Delivery Provider Configured**: `.env` currently has `FAST2SMS_API_KEY=`, `WHATSAPP_CLOUD_TOKEN=`, `WHATSAPP_BRIDGE_URL=`, and `SMTP_HOST=` unset (`False`). Because `/api/v1/bookings/find-by-phone` now enforces 6-digit OTP verification, guests cannot receive OTPs to recover forgotten booking references until at least one SMS/WhatsApp provider (`FAST2SMS_API_KEY` or `WHATSAPP_CLOUD_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` or authenticated `WHATSAPP_BRIDGE_URL`) is configured and tested.
+1. **No live OTP delivery provider configured at the time of review**. The legacy phone OTP endpoints need a configured SMS or WhatsApp provider. Booking History does not send OTP messages.
 2. **Development Environment Flags in `.env`**: Local `.env` sets `ENVIRONMENT=development`, `COOKIE_SECURE=false`, `POSTGRES_SSLMODE=prefer`, and `REDIS_URL=""`. Production must set `ENVIRONMENT=production`, `COOKIE_SECURE=true`, `POSTGRES_SSLMODE=verify-full`, a real internal `REDIS_URL`, and restrict `ALLOWED_HOSTS`/`CORS_ORIGINS` strictly to production domain(s) (removing localhost/trycloudflare origins).
 3. **Pre-Hardening Unencrypted Backup Present on Disk**: Legacy file `backups/aurelia_20261204T051747Z.dump.gz` exists on disk from before AES-256-GCM encryption was introduced; review and securely shred/archive it with operator approval before shipping host volumes.
 4. **Live Infrastructure / TLS Not Deployed Without Approval**: Local changes were not deployed to Netlify or AWS EC2/RDS and no production data was deleted.

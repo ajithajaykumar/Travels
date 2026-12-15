@@ -202,7 +202,7 @@ plus one extra block on port 80 for certificate renewal (`/.well-known/acme-chal
 - **HTTPS:** TLS 1.2 and 1.3 only, with the Let's Encrypt certificate. HTTP/2 is on.
 - **Security headers on every page,** including `/admin`:
   - `Strict-Transport-Security`
-  - `Content-Security-Policy` (images, scripts and styles from this site only)
+  - `Content-Security-Policy` (local scripts and styles, with explicit exceptions for OpenStreetMap tiles and the existing location lookup)
   - `X-Frame-Options: DENY`
   - `X-Content-Type-Options: nosniff`
   - Referrer and permissions policies
@@ -358,6 +358,8 @@ Settings it contains (names only, never copy the values anywhere):
 | Group | Variables | Notes |
 |---|---|---|
 | App | `APP_NAME`, `ENVIRONMENT=production`, `DEBUG=false`, `FRONTEND_URL` | `production` turns on the strict security checks |
+| Route estimates | `OSRM_BASE_URL`, `OSRM_PROFILE=driving`, `OSRM_ALLOW_GPS=false` | Optional. Set the base URL of your OSRM-compatible service, without `/route/v1/`. |
+| Address lookup | `NOMINATIM_BASE_URL` | Optional. Set the base URL of a hosted or private Nominatim service, without `/search` or `/reverse`. |
 | Database | `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_OWNER_USER/PASSWORD`, `POSTGRES_APP_USER/PASSWORD`, `POSTGRES_SSLMODE` | Local database, so no SSL is needed |
 | Secrets | `JWT_SECRET_KEY`, `CSRF_SECRET_KEY`, `MFA_ENCRYPTION_KEY`, `BACKUP_ENCRYPTION_KEY` | Random values made with `openssl rand`. **Changing them logs everyone out.** |
 | Cookies and web | `COOKIE_SECURE=true`, `COOKIE_SAMESITE`, `COOKIE_DOMAIN`, `CORS_ORIGINS`, `ALLOWED_HOSTS`, `TRUST_CF_CONNECTING_IP=false` | Only `https://kgrtravels.in` and `www` are allowed |
@@ -368,6 +370,13 @@ Settings it contains (names only, never copy the values anywhere):
 | WhatsApp and SMS | `WHATSAPP_*`, `ADMIN_WHATSAPP_NUMBER`, `WHATSAPP_BRIDGE_*`, `FAST2SMS_API_KEY` | **Not set up** (owner's choice). Bookings still work without them. |
 
 The full list with explanations is in `docs/DEPLOYMENT.md` and `backend/app/core/config.py`.
+
+### Booking maps and address lookup
+
+- Use a hosted or privately operated routing endpoint for `OSRM_BASE_URL` and a separate geocoder for `NOMINATIM_BASE_URL`. The booking form sends lookup requests when customers ask to find an address or use their current location.
+- Enable `OSRM_ALLOW_GPS=true` after confirming that the routing provider accepts customer locations. This lets OSRM use GPS points and selected address matches. With it off, routing uses the built-in public landmarks and popular destinations.
+- Leave either provider URL blank to keep the corresponding fallback. Customers can enter addresses manually, and a failed route uses the saved standard-route estimate when available. Other fares can be confirmed by KGR Travels.
+- The Leaflet preview loads tiles from `tile.openstreetmap.org`. When updating a live nginx config, include that host in `img-src` as shown in `nginx/nginx.tls.conf`. [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
 
 ## 15. Testing
 

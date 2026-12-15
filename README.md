@@ -34,6 +34,8 @@ npm run dev
 ```
 Visit `http://localhost:5173`.
 
+For a local preview with disposable bookings, set `DEMO_BOOKING_PHONE_LOOKUP=true` in the backend environment. It enables phone-only Booking History on loopback connections in development. The public site uses the mobile number with a saved booking reference or an authorized account.
+
 ## Verification & Security Tests
 ```bash
 cd backend

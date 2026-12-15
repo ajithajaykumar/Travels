@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -28,6 +29,7 @@ from app.models import (
 from app.schemas.booking import (
     BookingCancelRequest,
     BookingCreateRequest,
+    BookingHistoryPhoneSearch,
     BookingLookupRequest,
     BookingOut,
     BookingPhoneLookupRequest,
@@ -38,13 +40,15 @@ from app.schemas.booking import (
     CabRequestCreate,
     CabRequestReceipt,
     PublicBookingLookupOut,
+    QuotePreviewOut,
     QuotePreviewRequest,
 )
 from app.services.audit import log_audit, notify
 from app.services.email import send_email
 from app.services.fleet import refresh_driver_status
 from app.services.messaging import normalize_phone_digits, send_booking_lookup_otp, send_booking_reference_to_mobile
-from app.services.pricing import compute_authoritative_quote
+from app.services.pricing import compute_authoritative_quote, get_ac_surcharge
+from app.services.routing import estimate_outstation_route, issue_route_estimate_token, quoted_route_distance
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
@@ -55,11 +59,11 @@ def _generate_booking_reference() -> str:
     return f"AUR-{today}-{suffix}"
 
 
-@router.post("/quote")
+@router.post("/quote", response_model=QuotePreviewOut)
 async def preview_quote(
     payload: QuotePreviewRequest,
     db: AsyncSession = Depends(get_db),
-) -> dict[str, str | Decimal]:
+) -> QuotePreviewOut:
     vehicle = await db.scalar(select(Vehicle).where(Vehicle.id == payload.vehicle_id, Vehicle.is_available.is_(True)))
     if not vehicle:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected vehicle is not available.")
@@ -67,20 +71,34 @@ async def preview_quote(
     rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type, PricingRule.is_active.is_(True)))
     dest = None
     if payload.destination_id:
-        dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id))
+        dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
 
-    quote = compute_authoritative_quote(
-        vehicle=vehicle,
-        trip_type=payload.trip_type,
-        travel_date=payload.travel_date,
-        return_date=payload.return_date,
-        pickup_time=payload.pickup_time,
-        pricing_rule=rule,
-        destination=dest,
-    )
+    route = await estimate_outstation_route(payload, dest.slug if dest else None)
+    one_way = payload.trip_type == "outstation" and payload.return_date is None
+    quote = None
+    # The legacy quote API also supports callers that omit pickup and destination text.
+    if not one_way or payload.pickup_location is None or dest is not None or route is not None:
+        quote = compute_authoritative_quote(
+            vehicle=vehicle,
+            trip_type=payload.trip_type,
+            travel_date=payload.travel_date,
+            return_date=payload.return_date,
+            pickup_time=payload.pickup_time,
+            pricing_rule=rule,
+            destination=dest,
+            route_distance_km=Decimal(str(route.distance_km)) if route else None,
+            cabin_preference=payload.cabin_preference,
+        )
     sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))
     currency = (sys_setting.value.get("currency") if sys_setting else "INR") or "INR"
-    return {"quoted_price": quote, "currency": currency}
+    return QuotePreviewOut(
+        quoted_price=quote,
+        currency=currency,
+        ac_surcharge=get_ac_surcharge(vehicle, payload.cabin_preference) if quote is not None else Decimal("0"),
+        route=route,
+        route_estimate_token=issue_route_estimate_token(payload, route) if route else None,
+        standard_route=one_way and route is None and dest is not None,
+    )
 
 
 @router.post("", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
@@ -136,6 +154,15 @@ async def _save_booking(
         if existing:
             return existing, "already_dispatched"
 
+    dest = None
+    if payload.destination_id:
+        dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
+    route_distance_km = quoted_route_distance(cab_request) if cab_request else None
+    if cab_request and route_distance_km is None:
+        # Resolve the route before taking the vehicle lock so provider latency cannot block other bookings.
+        route = await estimate_outstation_route(payload, dest.slug if dest else None)
+        route_distance_km = Decimal(str(route.distance_km)) if route else None
+
     vehicle = await db.scalar(
         select(Vehicle).where(Vehicle.id == payload.vehicle_id, Vehicle.is_available.is_(True)).with_for_update()
     )
@@ -149,14 +176,20 @@ async def _save_booking(
         )
 
     rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type, PricingRule.is_active.is_(True)))
-    dest = None
-    if payload.destination_id:
-        dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
+    cabin_preference = payload.cabin_preference
+    requirements = payload.requirements
+    if requirements:
+        first_note, _, other_notes = requirements.partition(" | ")
+        if first_note in {"Cabin: AC", "Cabin: Non-AC"}:
+            cabin_preference = cabin_preference or first_note.removeprefix("Cabin: ")
+            requirements = other_notes or None
+    if cabin_preference:
+        requirements = f"Cabin: {cabin_preference}" + (f" | {requirements}" if requirements else "")
 
     quoted_price = None
     if (
         cab_request is None
-        or (payload.trip_type == "outstation" and dest is not None and payload.return_date is None)
+        or (payload.trip_type == "outstation" and payload.return_date is None and (route_distance_km is not None or dest is not None))
         or (payload.trip_type == "local" and cab_request.local_hours == (rule.min_hours if rule else 4))
     ):
         quoted_price = compute_authoritative_quote(
@@ -167,6 +200,8 @@ async def _save_booking(
             pickup_time=payload.pickup_time,
             pricing_rule=rule,
             destination=dest,
+            route_distance_km=route_distance_km,
+            cabin_preference=cabin_preference,
         )
     sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))
     currency = (sys_setting.value.get("currency") if sys_setting else "INR") or "INR"
@@ -190,7 +225,7 @@ async def _save_booking(
         customer_name=payload.customer_name,
         customer_phone=payload.customer_phone,
         customer_email=customer_email,
-        requirements=payload.requirements,
+        requirements=requirements,
         quoted_price=quoted_price,
         currency=currency,
         status="pending",
@@ -406,6 +441,55 @@ def _account_booking_scope(user: User) -> ColumnElement[bool]:
         func.lower(Booking.customer_email) == user.email.lower(),
     )
     return or_(owned, matching_guest)
+
+
+def _allow_demo_phone_search(request: Request, client_ip: str) -> bool:
+    settings = get_settings()
+    loopback = {"localhost", "127.0.0.1", "::1"}
+    return (
+        settings.ENVIRONMENT == "development"
+        and settings.DEMO_BOOKING_PHONE_LOOKUP
+        and request.client is not None
+        and request.client.host in loopback
+        and request.url.hostname in loopback
+        and client_ip in loopback
+    )
+
+
+@router.post("/history-by-phone", response_model=list[BookingReferenceSummaryOut])
+async def search_booking_history(
+    payload: BookingHistoryPhoneSearch,
+    request: Request,
+    current_user: User | None = Depends(get_optional_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[BookingReferenceSummaryOut]:
+    ip = get_client_ip(request)
+    await rate_limiter.check(f"booking-history:ip:{ip}", limit=10, window_seconds=300)
+    number = normalize_phone_digits(payload.customer_phone)
+    if not 10 <= len(number) <= 15:
+        raise HTTPException(status_code=422, detail="Enter the mobile number you used when booking.")
+    await rate_limiter.check(f"booking-history:number:{hash_token(number)}", limit=6, window_seconds=300)
+
+    phone_forms = [number]
+    if len(number) == 12 and number.startswith("91"):
+        phone_forms.extend([number[2:], f"0{number[2:]}"])
+    stored_digits = func.regexp_replace(Booking.customer_phone, "[^0-9]", "", "g")
+    query = select(Booking).where(stored_digits.in_(phone_forms))
+
+    if not _allow_demo_phone_search(request, ip):
+        scope = []
+        if current_user is not None:
+            scope.append(_account_booking_scope(current_user))
+        # Current guest references carry 96 bits of randomness. Legacy references remain available through Track Booking.
+        guest_references = [ref.upper() for ref in payload.saved_references if re.fullmatch(r"KGR-[0-9A-F]{24}", ref, re.IGNORECASE)]
+        if guest_references:
+            scope.append(Booking.booking_reference.in_(guest_references))
+        if not scope:
+            return []
+        query = query.where(or_(*scope))
+
+    rows = (await db.scalars(query.order_by(Booking.created_at.desc(), Booking.id.desc()).limit(20))).all()
+    return [BookingReferenceSummaryOut.model_validate(booking) for booking in rows]
 
 
 async def _email_booking_references(customer_email: str, booking_scope: ColumnElement[bool]) -> None:

@@ -122,6 +122,7 @@ export function BookingSection({
             travel_date: travelDate,
             return_date: returnDate || null,
             pickup_time: pickupTime,
+            cabin_preference: acType,
           }),
         });
         if (!cancelled) setQuote(res.quoted_price);
@@ -132,7 +133,7 @@ export function BookingSection({
     return () => {
       cancelled = true;
     };
-  }, [tripType, selectedVehicleId, destinationId, travelDate, returnDate, pickupTime]);
+  }, [tripType, selectedVehicleId, destinationId, travelDate, returnDate, pickupTime, acType]);
 
   const activeVehicle = vehicles.find((v) => v.id === selectedVehicleId);
 
@@ -175,10 +176,6 @@ export function BookingSection({
     setSubmitting(true);
     setError(null);
     try {
-      const combinedRequirements = [`Cabin: ${acType}`, requirements.trim()]
-        .filter(Boolean)
-        .join(' | ');
-
       const finalName = customerName || overrideUser?.full_name || user?.full_name || '';
       const finalPhone = customerPhone || overrideUser?.phone || user?.phone || '';
       const finalEmail = customerEmail || overrideUser?.email || user?.email || '';
@@ -198,7 +195,8 @@ export function BookingSection({
           customer_name: finalName,
           customer_phone: finalPhone,
           customer_email: finalEmail,
-          requirements: combinedRequirements || null,
+          cabin_preference: acType,
+          requirements: requirements.trim() || null,
         }),
       });
       setConfirmedBooking(booking);

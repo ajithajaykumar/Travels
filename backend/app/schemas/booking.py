@@ -1,7 +1,7 @@
 import re
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, UUID4, field_validator, model_validator
@@ -10,6 +10,7 @@ from app.schemas.auth import StrictSchema
 
 
 TripType = Literal["local", "outstation", "airport"]
+CabinPreference = Literal["AC", "Non-AC"]
 BookingStatus = Literal[
     "pending",
     "confirmed",
@@ -21,13 +22,34 @@ BookingStatus = Literal[
 ]
 
 
-class QuotePreviewRequest(StrictSchema):
+class RouteCoordinates(StrictSchema):
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+
+
+class PlaceSearchRequest(StrictSchema):
+    query: str = Field(min_length=3, max_length=255)
+
+
+class GeocodedPlace(RouteCoordinates):
+    label: str = Field(min_length=2, max_length=255)
+
+
+class BookingRouteInput(StrictSchema):
+    pickup_coordinates: RouteCoordinates | None = None
+    destination_coordinates: RouteCoordinates | None = None
+
+
+class QuotePreviewRequest(BookingRouteInput):
     trip_type: TripType
     vehicle_id: UUID
     destination_id: Optional[UUID] = None
+    pickup_location: str | None = Field(default=None, min_length=3, max_length=255)
+    destination: str | None = Field(default=None, min_length=2, max_length=255)
     travel_date: date
     return_date: Optional[date] = None
     pickup_time: time
+    cabin_preference: CabinPreference | None = None
 
     @model_validator(mode="after")
     def validate_dates(self) -> "QuotePreviewRequest":
@@ -36,7 +58,7 @@ class QuotePreviewRequest(StrictSchema):
         return self
 
 
-class BookingCreateRequest(StrictSchema):
+class BookingCreateRequest(BookingRouteInput):
     trip_type: TripType
     pickup_location: str = Field(min_length=3, max_length=255)
     destination: str = Field(min_length=2, max_length=255)
@@ -49,6 +71,7 @@ class BookingCreateRequest(StrictSchema):
     customer_name: str = Field(min_length=2, max_length=120)
     customer_phone: str = Field(min_length=6, max_length=32)
     customer_email: EmailStr
+    cabin_preference: CabinPreference | None = None
     requirements: Optional[str] = Field(default=None, max_length=1000)
 
     @field_validator("customer_phone")
@@ -70,6 +93,7 @@ class BookingCreateRequest(StrictSchema):
 class CabRequestCreate(BookingCreateRequest):
     request_id: UUID4
     local_hours: int | None = Field(default=None, ge=1, le=24)
+    route_estimate_token: str | None = Field(default=None, max_length=1024)
 
     @model_validator(mode="after")
     def validate_cab_request(self) -> "CabRequestCreate":
@@ -86,6 +110,21 @@ class CabRequestCreate(BookingCreateRequest):
 class CabRequestReceipt(BaseModel):
     booking_reference: str
     mobile_dispatch_status: str = "not_configured"
+
+
+class RouteEstimate(BaseModel):
+    distance_km: float = Field(gt=0, le=20000, allow_inf_nan=False)
+    duration_minutes: int = Field(gt=0)
+    coordinates: list[tuple[float, float]] = Field(min_length=2, max_length=5000)
+
+
+class QuotePreviewOut(BaseModel):
+    quoted_price: Decimal | None
+    currency: str
+    ac_surcharge: Decimal = Decimal("0")
+    route: RouteEstimate | None = None
+    route_estimate_token: str | None = None
+    standard_route: bool = False
 
 
 class BookingCancelRequest(StrictSchema):
@@ -111,6 +150,11 @@ class BookingPhoneLookupRequest(StrictSchema):
     customer_phone: str = Field(min_length=8, max_length=32)
     challenge_id: str = Field(min_length=16, max_length=128)
     otp_code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class BookingHistoryPhoneSearch(StrictSchema):
+    customer_phone: str = Field(min_length=8, max_length=32, pattern=r"^[+0-9 ()-]+$")
+    saved_references: list[Annotated[str, Field(min_length=6, max_length=32)]] = Field(default_factory=list, max_length=20)
 
 
 class BookingReferenceSummaryOut(BaseModel):
@@ -150,6 +194,8 @@ class VehicleOut(BaseModel):
     daily_rate: Decimal
     airport_flat_rate: Decimal
     per_km_rate: Decimal
+    ac_surcharge: Decimal
+    osrm_per_km_rate: Decimal | None
     is_available: bool
     featured: bool
     image_url: str
