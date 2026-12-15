@@ -46,3 +46,5 @@ npm run build
 ```
 
 See [docs/SECURITY_REPORT.md](docs/SECURITY_REPORT.md), [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md), and [docs/ADMIN_SETUP.md](docs/ADMIN_SETUP.md).
+
+The live server (AWS Lightsail, no Docker): its setup, installed software, GoDaddy domain, deploys and updates are described in [docs/SERVER_SETUP_LIGHTSAIL.md](docs/SERVER_SETUP_LIGHTSAIL.md).
