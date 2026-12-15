@@ -407,7 +407,6 @@
 .home-field:focus { border-color: #3560f2; outline: 2px solid #3560f226; outline-offset: 1px; }
 .home-field::placeholder, .home-date-placeholder { color: #485c85; opacity: 1; }
 .home-field-leading { padding-left: 40px; }
-.home-field-with-search { padding-right: 38px; }
 .home-field-icon, .home-time-chevron { position: absolute; top: 50%; left: 13px; width: 18px; height: 18px; transform: translateY(-50%); pointer-events: none; color: #102f67; stroke-width: 2.25; }
 .home-time-chevron { left: auto; right: 12px; width: 16px; height: 16px; }
 .home-time-field { padding-right: 32px; }

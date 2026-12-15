@@ -27,14 +27,6 @@ class RouteCoordinates(StrictSchema):
     longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
 
 
-class PlaceSearchRequest(StrictSchema):
-    query: str = Field(min_length=3, max_length=255)
-
-
-class GeocodedPlace(RouteCoordinates):
-    label: str = Field(min_length=2, max_length=255)
-
-
 class BookingRouteInput(StrictSchema):
     pickup_coordinates: RouteCoordinates | None = None
     destination_coordinates: RouteCoordinates | None = None

@@ -1,16 +1,14 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.core.rate_limit import get_client_ip, rate_limiter
 from app.db.session import get_db
 from app.models import Destination, PricingRule, Review, SiteSetting, Vehicle
 from app.schemas.admin import PricingRuleOut
-from app.schemas.booking import DestinationOut, GeocodedPlace, PlaceSearchRequest, ReviewOut, RouteCoordinates, VehicleOut
-from app.services.geocoding import configured_nominatim_url, find_places, reverse_place
+from app.schemas.booking import DestinationOut, ReviewOut, VehicleOut
 
 router = APIRouter(prefix="/public", tags=["Public"])
 
@@ -46,20 +44,7 @@ async def get_public_bootstrap(db: AsyncSession = Depends(get_db)) -> dict[str, 
         "currency": sys_vals.get("currency", "INR"),
         "cancellation_window_hours": sys_vals.get("default_cancellation_hours", 12),
         "booking_reference_email_available": bool(get_settings().SMTP_HOST.strip()),
-        "location_search_available": configured_nominatim_url() is not None,
     }
-
-
-@router.post("/locations/search")
-async def search_booking_locations(payload: PlaceSearchRequest, request: Request) -> list[GeocodedPlace]:
-    await rate_limiter.check(f"geocoding:ip:{get_client_ip(request)}", limit=15, window_seconds=60)
-    return await find_places(payload.query)
-
-
-@router.post("/locations/reverse")
-async def reverse_booking_location(payload: RouteCoordinates, request: Request) -> GeocodedPlace | None:
-    await rate_limiter.check(f"geocoding:ip:{get_client_ip(request)}", limit=15, window_seconds=60)
-    return await reverse_place(payload)
 
 
 @router.get("/vehicles", response_model=list[VehicleOut])

@@ -142,7 +142,6 @@ export function HomePage() {
         currency={currency}
         bookingPhone={data?.contact?.phone}
         localMinimumHours={data?.pricing_rules?.find((rule) => rule.trip_type === 'local')?.min_hours}
-        locationSearchEnabled={data?.location_search_available}
         loading={loading}
         prefill={bookingPrefill}
       />

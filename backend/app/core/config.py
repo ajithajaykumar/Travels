@@ -72,7 +72,6 @@ class Settings(BaseSettings):
     OSRM_BASE_URL: str = ""
     OSRM_PROFILE: str = "driving"
     OSRM_ALLOW_GPS: bool = False
-    NOMINATIM_BASE_URL: str = ""
     DEMO_BOOKING_PHONE_LOOKUP: bool = False
 
     FRONTEND_URL: str = "http://localhost:5173"

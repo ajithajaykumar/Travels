@@ -8,13 +8,6 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
 
     await context.grantPermissions(['geolocation'], { origin: CUSTOMER_URL });
     await context.setGeolocation({ latitude: 10.7905, longitude: 78.7047 });
-    await page.route('**/api/v1/public/bootstrap', async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), location_search_available: true } });
-    });
-    await page.route('**/api/v1/public/locations/reverse', (route) => route.fulfill({
-      json: { label: 'Chathiram Bus Stand, Tiruchirappalli, Tamil Nadu, India', latitude: 10.79, longitude: 78.7 },
-    }));
 
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
 
@@ -38,11 +31,10 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await expect(page.getByRole('link', { name: 'Login' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Customer Login' })).toHaveCount(0);
 
-    // Both From and To location buttons are clickable and populate addresses
     await page.getByRole('button', { name: 'Use current location', exact: true }).click();
-    await expect(page.getByLabel('Pickup location')).toHaveValue(/Chathiram Bus Stand/);
+    await expect(page.getByLabel('Pickup location')).toHaveValue('10.7905, 78.7047');
     await page.getByRole('button', { name: 'Use current drop-off location', exact: true }).click();
-    await expect(page.getByLabel('Destination')).toHaveValue(/Chathiram Bus Stand/);
+    await expect(page.getByLabel('Destination')).toHaveValue('10.7905, 78.7047');
 
     expect(pageErrors).toEqual([]);
   });
@@ -74,19 +66,17 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     expect(quote.destination_id).toBeUndefined();
   });
 
-  test('Address search supplies route points and the Leaflet preview opens on demand', async ({ page }) => {
-    await page.route('**/api/v1/public/bootstrap', async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...await response.json(), location_search_available: true } });
-    });
-    const place = { label: 'Meenakshi Temple, Madurai', latitude: 9.9197, longitude: 78.1194 };
-    await page.route('**/api/v1/public/locations/search', (route) => route.fulfill({ json: [place] }));
+  test('Browser GPS supplies route points and the Leaflet preview opens on demand', async ({ page, context }) => {
+    const coordinates = { latitude: 9.9197, longitude: 78.1194 };
+    const destinationLabel = '9.9197, 78.1194';
+    await context.grantPermissions(['geolocation'], { origin: CUSTOMER_URL });
+    await context.setGeolocation(coordinates);
     await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({
       contentType: 'image/gif',
       body: Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64'),
     }));
     await page.route('**/api/v1/bookings/quote', (route) => {
-      expect(route.request().postDataJSON().destination_coordinates).toEqual({ latitude: place.latitude, longitude: place.longitude });
+      expect(route.request().postDataJSON().destination_coordinates).toEqual(coordinates);
       return route.fulfill({ json: {
         quoted_price: '2310.00', currency: 'INR', standard_route: false,
         route: { distance_km: 139.6, duration_minutes: 163, coordinates: [[78.69304, 10.83119], [78.1194, 9.9197]] },
@@ -95,9 +85,8 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
 
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
     await page.getByLabel('Pickup location').fill('Chathiram Bus Stand, Trichy');
-    await page.getByLabel('Destination').fill('Meenakshi Temple');
-    await page.getByRole('button', { name: 'Find drop-off address' }).click();
-    await page.getByRole('button', { name: place.label }).click();
+    await page.getByRole('button', { name: 'Use current drop-off location' }).click();
+    await expect(page.getByLabel('Destination')).toHaveValue(destinationLabel);
     await page.getByLabel('Pickup date').fill(tomorrowIST());
     const timeInput = page.getByLabel('Pickup time (IST)');
     await timeInput.fill('10:30');
@@ -114,7 +103,7 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await expect(summary.getByText('139.6 km', { exact: true })).toBeVisible();
     await expect(summary.getByText('2 hr 43 min', { exact: true })).toBeVisible();
     await expect(summary.getByText('Chathiram Bus Stand, Trichy', { exact: true })).toBeVisible();
-    await expect(summary.getByText(place.label, { exact: true })).toBeVisible();
+    await expect(summary.getByText(destinationLabel, { exact: true })).toBeVisible();
     await expect(map).toBeVisible();
     await expect(map.locator('path[stroke="#1d4ed8"]')).toHaveAttribute('stroke-width', '5.5');
     await expect(map.locator('.leaflet-tile-loaded').first()).toBeVisible();
@@ -146,7 +135,7 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await pickupMarker.click();
     await expect(map.locator('.leaflet-popup-content').getByText('Chathiram Bus Stand, Trichy', { exact: true })).toBeVisible();
     await destinationMarker.click();
-    await expect(map.locator('.leaflet-popup-content').getByText(place.label, { exact: true })).toBeVisible();
+    await expect(map.locator('.leaflet-popup-content').getByText(destinationLabel, { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Fullscreen driving route' });

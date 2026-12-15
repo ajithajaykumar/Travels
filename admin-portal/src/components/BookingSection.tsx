@@ -145,24 +145,9 @@ export function BookingSection({
     setLocating(true);
     setError(null);
     navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude}&lon=${longitude}`
-          );
-          if (res.ok) {
-            const data = await res.json();
-            const label = data.display_name?.split(',').slice(0, 3).join(', ');
-            setPickupLocation(label || `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          } else {
-            setPickupLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-          }
-        } catch {
-          setPickupLocation(`${latitude.toFixed(4)}, ${longitude.toFixed(4)}`);
-        } finally {
-          setLocating(false);
-        }
+      ({ coords }) => {
+        setPickupLocation(`${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`);
+        setLocating(false);
       },
       () => {
         setError('Unable to access GPS location. Please type your pickup address.');

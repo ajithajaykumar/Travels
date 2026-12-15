@@ -71,7 +71,6 @@ interface BookingSectionProps {
   currency: string;
   bookingPhone?: string;
   localMinimumHours?: number;
-  locationSearchEnabled?: boolean;
   loading: boolean;
   prefill: BookingPrefill | null;
 }
@@ -85,7 +84,7 @@ function openInputPicker(event: MouseEvent<HTMLInputElement>) {
 }
 
 export function BookingSection({
-  vehicles, destinations, currency, localMinimumHours, locationSearchEnabled = false, loading, prefill,
+  vehicles, destinations, currency, localMinimumHours, loading, prefill,
 }: BookingSectionProps) {
   const today = indiaDate.format(new Date());
   const heading = useRef<HTMLHeadingElement>(null);
@@ -352,23 +351,10 @@ export function BookingSection({
     const updateField = target === 'pickup' ? setPickupLocation : setDestinationLocation;
     setLocatingField(target);
     setError('');
-    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
       const { latitude, longitude } = coords;
-      const coordinates = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-      let address = coordinates;
-      if (locationSearchEnabled) {
-        try {
-          const place = await apiRequest<{ label: string } | null>('/public/locations/reverse', {
-            method: 'POST',
-            body: JSON.stringify({ latitude, longitude }),
-            signal: AbortSignal.timeout(4500),
-          });
-          address = place?.label || coordinates;
-        } catch {
-          // Coordinates still describe the location when address lookup is unavailable.
-        }
-      }
-      updateField((current) => current === initialValue ? { label: address, coordinates: { latitude, longitude } } : current);
+      const label = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
+      updateField((current) => current === initialValue ? { label, coordinates: { latitude, longitude } } : current);
       setLocatingField(null);
     }, () => {
       setError(`Location is unavailable. Enter your ${fieldLabel} address or landmark.`);
@@ -419,7 +405,7 @@ export function BookingSection({
 
             <BookingLocationField kind="pickup" value={pickupLocation} presets={PICKUPS}
               locating={locatingField === 'pickup'} locationBusy={locatingField !== null}
-              searchEnabled={locationSearchEnabled} onChange={setPickupLocation} onLocate={() => fillCurrentLocation('pickup')} />
+              onChange={setPickupLocation} onLocate={() => fillCurrentLocation('pickup')} />
 
             {local ? (
               <label className="home-trip-field">
@@ -429,7 +415,7 @@ export function BookingSection({
             ) : (
               <BookingLocationField kind="destination" value={destinationLocation} presets={[...destinationPresets.values()]}
                 locating={locatingField === 'destination'} locationBusy={locatingField !== null}
-                searchEnabled={locationSearchEnabled} onChange={setDestinationLocation} onLocate={() => fillCurrentLocation('destination')} />
+                onChange={setDestinationLocation} onLocate={() => fillCurrentLocation('destination')} />
             )}
 
             <label className="home-trip-field">

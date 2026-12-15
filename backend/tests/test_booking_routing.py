@@ -15,11 +15,10 @@ from app.services import routing
 
 
 @pytest.fixture
-def mapping_provider(monkeypatch):
+def routing_provider(monkeypatch):
     settings = get_settings()
     monkeypatch.setattr(settings, "OSRM_BASE_URL", "https://routing.example.test")
     monkeypatch.setattr(settings, "OSRM_ALLOW_GPS", True)
-    monkeypatch.setattr(settings, "NOMINATIM_BASE_URL", "https://geocoding.example.test")
     monkeypatch.setattr(routing, "osrm", routing.OsrmClient())
     requests = []
 
@@ -33,18 +32,13 @@ def mapping_provider(monkeypatch):
                 "duration": 17934,
                 "geometry": {"type": "LineString", "coordinates": [[78.69304, 10.83119], [79.31728, 9.28811]]},
             }]})
-        place = {"display_name": "Meenakshi Temple, Madurai, India", "lat": "9.91970", "lon": "78.11940"}
-        if request.url.path == "/search":
-            return httpx.Response(200, json=[place])
-        if request.url.path == "/reverse":
-            return httpx.Response(200, json=place)
         raise AssertionError(f"Unexpected provider endpoint {request.url.path}")
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: AsyncClient(transport=httpx.MockTransport(respond), **kwargs))
     return requests
 
 
-async def test_package_route_drives_quote_and_saved_request(mapping_provider, monkeypatch):
+async def test_package_route_drives_quote_and_saved_request(routing_provider, monkeypatch):
     async with AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         csrf = {"X-CSRF-Token": (await client.get("/api/v1/auth/csrf")).json()["csrf_token"]}
         data = (await client.get("/api/v1/public/bootstrap")).json()
@@ -87,9 +81,9 @@ async def test_package_route_drives_quote_and_saved_request(mapping_provider, mo
             await db.delete(booking)
             await db.commit()
 
-        assert len(mapping_provider) == 1
-        assert mapping_provider[0].url.path.endswith("78.69304,10.83119;78.11940,9.91970;79.31728,9.28811")
-        assert mapping_provider[0].url.params["geometries"] == "geojson"
+        assert len(routing_provider) == 1
+        assert routing_provider[0].url.path.endswith("78.69304,10.83119;78.11940,9.91970;79.31728,9.28811")
+        assert routing_provider[0].url.params["geometries"] == "geojson"
 
         failed_route = await client.post("/api/v1/bookings/quote", json={
             **trip, "pickup_coordinates": {"latitude": 10.1, "longitude": 77.7},
@@ -115,19 +109,3 @@ async def test_package_route_drives_quote_and_saved_request(mapping_provider, mo
             assert booking.quoted_price is None
             await db.delete(booking)
             await db.commit()
-
-
-async def test_nominatim_search_and_reverse(mapping_provider, monkeypatch):
-    async with AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        csrf = {"X-CSRF-Token": (await client.get("/api/v1/auth/csrf")).json()["csrf_token"]}
-        search = await client.post("/api/v1/public/locations/search", json={"query": "Meenakshi Temple"}, headers=csrf)
-        place = {"label": "Meenakshi Temple, Madurai, India", "latitude": 9.9197, "longitude": 78.1194}
-        assert search.json() == [place]
-        assert mapping_provider[0].url.params["countrycodes"] == "in"
-        reverse = await client.post("/api/v1/public/locations/reverse", json={"latitude": 9.9197, "longitude": 78.1194}, headers=csrf)
-        assert reverse.json() == place
-
-        monkeypatch.setattr(get_settings(), "NOMINATIM_BASE_URL", "https://nominatim.openstreetmap.org")
-        disabled = await client.post("/api/v1/public/locations/search", json={"query": "Meenakshi Temple"}, headers=csrf)
-        assert disabled.status_code == 503
-        assert len(mapping_provider) == 2

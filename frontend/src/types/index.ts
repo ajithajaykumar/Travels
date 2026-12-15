@@ -165,7 +165,6 @@ export interface PublicBootstrap {
   currency: string;
   cancellation_window_hours: number;
   booking_reference_email_available?: boolean;
-  location_search_available?: boolean;
 }
 
 export interface NotificationItem {
