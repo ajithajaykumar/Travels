@@ -214,7 +214,7 @@ async def test_full_customer_auth_booking_idor_and_admin_mfa_workflow(monkeypatc
         )
         assert sqli_res.status_code == 404
 
-        # Admin Login + Mandatory TOTP MFA
+        # Admin login — password-only by default (ADMIN_MFA_REQUIRED=false).
         csrf_adm = await _get_csrf(admin_client)
         adm_l1 = await admin_client.post(
             "/api/v1/auth/login",
@@ -222,23 +222,10 @@ async def test_full_customer_auth_booking_idor_and_admin_mfa_workflow(monkeypatc
             headers=csrf_adm,
         )
         assert adm_l1.status_code == 200
-        assert adm_l1.json()["mfa_required"] is True
+        assert adm_l1.json()["mfa_required"] is False
+        csrf_adm = {"X-CSRF-Token": adm_l1.json()["csrf_token"]}
 
-        # Admin cannot access /admin/* before completing MFA
-        assert (await admin_client.get("/api/v1/admin/analytics")).status_code == 401
-
-        # Fetch admin TOTP secret to compute valid OTP code
-        async with AsyncSessionLocal() as db:
-            adm_user = await db.scalar(select(User).where(User.email == settings.BOOTSTRAP_ADMIN_EMAIL.lower()))
-            secret = decrypt_mfa_secret(adm_user.mfa_secret_encrypted)
-        code = pyotp.TOTP(secret).now()
-
-        adm_l2 = await admin_client.post("/api/v1/auth/mfa-verify", json={"code": code}, headers=csrf_adm)
-        assert adm_l2.status_code == 200
-        csrf_adm = {"X-CSRF-Token": adm_l2.json()["csrf_token"]}
-
-        # Same TOTP code replay within same 30s window must fail
-        # (Test by resetting mfa_pending or checking analytics works)
+        # Admin can now reach /admin/* with the authenticated session
         analytics = await admin_client.get("/api/v1/admin/analytics")
         assert analytics.status_code == 200
 

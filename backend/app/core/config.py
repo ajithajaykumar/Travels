@@ -101,7 +101,11 @@ class Settings(BaseSettings):
             if not self.COOKIE_SECURE:
                 warnings.append("COOKIE_SECURE should be true in production")
             if not self.ADMIN_AUTH_REQUIRED:
-                warnings.append("ADMIN_AUTH_REQUIRED must be true in production")
+                warnings.append(
+                    "ADMIN_AUTH_REQUIRED must be true in production (false grants unauthenticated admin access)"
+                )
+            if self.ADMIN_MFA_REQUIRED is False:
+                warnings.append("ADMIN_MFA_REQUIRED is false; admin accounts rely on password-only login")
             if len(self.JWT_SECRET_KEY) < 32 or len(self.CSRF_SECRET_KEY) < 32:
                 warnings.append("JWT_SECRET_KEY and CSRF_SECRET_KEY must be >= 32 characters")
             if self.POSTGRES_SSLMODE not in {"require", "verify-ca", "verify-full"}:

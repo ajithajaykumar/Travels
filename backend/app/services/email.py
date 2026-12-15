@@ -29,10 +29,13 @@ async def send_email(
     status_str = "logged"
     if settings.SMTP_HOST:
         try:
+            # Defense-in-depth: strip CR/LF so no caller can inject extra SMTP headers
+            safe_recipient = recipient_email.replace("\r", "").replace("\n", "").strip()
+            safe_subject = subject.replace("\r", " ").replace("\n", " ")
             msg = EmailMessage()
             msg["From"] = settings.SMTP_FROM_EMAIL
-            msg["To"] = recipient_email
-            msg["Subject"] = subject
+            msg["To"] = safe_recipient
+            msg["Subject"] = safe_subject
             msg.set_content(body_text)
             await aiosmtplib.send(
                 msg,

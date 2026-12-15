@@ -15,3 +15,4 @@ whatsapp-bridge/auth_info/
 .env
 .env.*
 !.env.example
+!.env.production.example
