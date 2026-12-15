@@ -68,6 +68,8 @@ export function BookingSection({
   const focusStep = useRef(false);
   const requestInFlight = useRef(false);
   const requestAttempt = useRef<{ details: string; id: string } | null>(null);
+  const appliedPrefill = useRef<BookingPrefill | null>(null);
+  const successOk = useRef<HTMLButtonElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [tripType, setTripType] = useState<TripType>('one-way');
   const [pickup, setPickup] = useState('');
@@ -90,7 +92,9 @@ export function BookingSection({
   const [customerEmail, setCustomerEmail] = useState('');
 
   useEffect(() => {
-    if (!prefill || requestInFlight.current) return;
+    // Run once per "Book" click (each click makes a new prefill object), not on every step change.
+    if (!prefill || prefill === appliedPrefill.current || requestInFlight.current) return;
+    appliedPrefill.current = prefill;
     if (prefill.vehicleId) setVehicleId(prefill.vehicleId);
     const routeName = prefill.destination?.name || prefill.destinationName;
     if (routeName) {
@@ -108,10 +112,25 @@ export function BookingSection({
     }, { replace: true });
   }, [prefill, setSearchParams]);
 
+  useEffect(() => {
+    if (!bookingSuccessOpen) return;
+    successOk.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBookingSuccessOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [bookingSuccessOpen]);
+
   const eligibleVehicles = vehicles.filter((vehicle) => vehicle.is_available && vehicle.passenger_capacity >= passengers);
   const car = eligibleVehicles.find((vehicle) => vehicle.id === vehicleId);
   const rawStep = Number(searchParams.get('step'));
-  const hasTripInputs = pickup.trim().length >= 3 && Boolean(travelDate) && Boolean(pickupTime);
+  const hasTripInputs =
+    pickup.trim().length >= 3 &&
+    Boolean(travelDate) &&
+    Boolean(pickupTime) &&
+    (tripType !== 'round-trip' || Boolean(returnDate)) &&
+    (tripType === 'local' ? Number(hours) >= 1 : destination.trim().length >= 2);
   const step: Step =
     rawStep === 2 && hasTripInputs && Boolean(car)
       ? 2
@@ -181,6 +200,10 @@ export function BookingSection({
       setError('Choose a pickup time in the future (India time).');
       return;
     }
+    if (roundTrip && returnDate < travelDate) {
+      setError('The return date must be on or after the pickup date.');
+      return;
+    }
     goTo(1);
   }
 
@@ -196,8 +219,12 @@ export function BookingSection({
     const name = customerName.trim();
     const mobile = customerPhone.trim();
     const digits = mobile.replace(/\D/g, '');
-    if (name.length < 2 || digits.length < 8 || digits.length > 15) {
-      setRequestError('Enter your name and a valid mobile number.');
+    if (name.length < 2) {
+      setRequestError('Enter your name.');
+      return;
+    }
+    if (!/^[+\d\s\-()]+$/.test(mobile) || digits.length < 10 || digits.length > 15) {
+      setRequestError('Enter a valid 10-digit mobile number (you can add +91).');
       return;
     }
 
@@ -248,14 +275,15 @@ export function BookingSection({
         return next;
       }, { replace: true });
     } catch (err) {
-      setRequestError(err instanceof ApiError ? err.errors?.[0]?.message || err.detail : 'The request could not be sent. Please try again.');
+      const message = err instanceof ApiError ? err.errors?.[0]?.message || err.detail : '';
+      setRequestError(message.replace(/^Value error, /, '') || 'The request could not be sent. Please try again.');
     } finally {
       requestInFlight.current = false;
       setSendingRequest(false);
     }
   }
 
-  function useCurrentLocation(target: 'pickup' | 'destination') {
+  function fillCurrentLocation(target: 'pickup' | 'destination') {
     const fieldLabel = target === 'pickup' ? 'pickup' : 'destination';
     if (!navigator.geolocation) {
       setError(`Enter your ${fieldLabel} address or landmark.`);
@@ -335,7 +363,7 @@ export function BookingSection({
                   aria-label="Use current location"
                   title="Use current location"
                   disabled={locatingField !== null}
-                  onClick={() => useCurrentLocation('pickup')}
+                  onClick={() => fillCurrentLocation('pickup')}
                   className="home-pickup-location"
                 >
                   {locatingField === 'pickup' ? <Crosshair className="animate-spin" aria-hidden="true" /> : <MapPin aria-hidden="true" />}
@@ -359,7 +387,7 @@ export function BookingSection({
                     aria-label="Use current drop-off location"
                     title="Use current drop-off location"
                     disabled={locatingField !== null}
-                    onClick={() => useCurrentLocation('destination')}
+                    onClick={() => fillCurrentLocation('destination')}
                     className="home-pickup-location"
                   >
                     {locatingField === 'destination' ? <Crosshair className="animate-spin" aria-hidden="true" /> : <MapPin aria-hidden="true" />}
@@ -466,7 +494,7 @@ export function BookingSection({
                 </label>
                 <label className="text-sm font-semibold text-slate-700">
                   Mobile number
-                  <input type="tel" autoComplete="tel" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={32} required className={fieldClass} />
+                  <input type="tel" inputMode="tel" autoComplete="tel" placeholder="10-digit mobile" value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} maxLength={32} required className={fieldClass} />
                 </label>
                 <label className="text-sm font-semibold text-slate-700">
                   Email
@@ -507,11 +535,13 @@ export function BookingSection({
               Booking sent to KGR Travels successfully
             </h3>
             <p className="text-sm text-slate-600">
-              To view your reference ID, booking details, and live tracking status, open the Track Booking page and enter your mobile number.
+              KGR Travels will contact you to confirm the cab and fare. Your booking is saved on this device: open
+              My Bookings to see your reference ID, booking details and live status.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-              <Link to="/track" className={requestClass}>Track Booking</Link>
+              <Link to="/booking-history" className={requestClass}>My Bookings</Link>
               <button
+                ref={successOk}
                 type="button"
                 onClick={() => setBookingSuccessOpen(false)}
                 className={primaryClass}

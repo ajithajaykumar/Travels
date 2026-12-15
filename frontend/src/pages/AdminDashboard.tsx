@@ -39,6 +39,7 @@ import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
 import { ApiError, apiRequest } from '../lib/api';
 import { formatMoney } from '../lib/format';
+import { slugFor } from '../lib/slug';
 import type {
   Booking,
   ContactInfo,
@@ -128,6 +129,33 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ALL_MODULES = NAV_GROUPS.flatMap((g) => g.items);
 
+const PAGE_SIZE = 50;
+
+function bookingListParams(status: string, filters: { search: string; travelDate: string }, page: number): URLSearchParams {
+  const params = new URLSearchParams({ page: String(page), page_size: String(PAGE_SIZE) });
+  if (status) params.set('status', status);
+  if (filters.search) params.set('search', filters.search);
+  if (filters.travelDate) params.set('travel_date', filters.travelDate);
+  return params;
+}
+
+/** Add the next page to a list, skipping rows already shown (a new row may have shifted the pages). */
+function appendUnique<T extends { id: string }>(current: T[], next: T[]): T[] {
+  const seen = new Set(current.map((item) => item.id));
+  return [...current, ...next.filter((item) => !seen.has(item.id))];
+}
+
+// Same rules as ALLOWED_STATUS_TRANSITIONS on the server: offer only moves it will accept.
+const NEXT_STATUSES: Record<string, string[]> = {
+  pending: ['confirmed', 'rejected', 'cancelled'],
+  confirmed: ['assigned', 'in_progress', 'cancelled'],
+  assigned: ['in_progress', 'cancelled'],
+  in_progress: ['completed'],
+  completed: [],
+  cancelled: [],
+  rejected: [],
+};
+
 export default function AdminDashboard() {
   const { user, logout, setUser } = useAuth();
   const { reload: reloadSite } = useSiteData();
@@ -154,6 +182,10 @@ export default function AdminDashboard() {
   const [bookingFilters, setBookingFilters] = useState({ search: '', travelDate: '' });
   const latestLoad = useRef(0);
   const [customers, setCustomers] = useState<User[]>([]);
+  // Lists come in pages from the server; these hold the full counts for "Load more".
+  const [bookingsTotal, setBookingsTotal] = useState(0);
+  const [customersTotal, setCustomersTotal] = useState(0);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [destinations, setDestinations] = useState<Destination[]>([]);
@@ -257,7 +289,9 @@ export default function AdminDashboard() {
           setReauthOpen(true);
           return;
         }
-        setErr(e.errors?.[0]?.message || e.detail);
+        const first = e.errors?.[0];
+        // Name the field, e.g. "starting price: Input should be greater than or equal to 0".
+        setErr(first ? (first.field ? `${first.field.replace(/_/g, ' ')}: ${first.message}` : first.message) : e.detail);
       } else {
         setErr('Operation failed.');
       }
@@ -282,22 +316,22 @@ export default function AdminDashboard() {
           setBookings(bRes.items);
           setNotifications(nRes);
         } else if (mod === 'bookings') {
-          const params = new URLSearchParams();
-          if (bookingStatusFilter) params.set('status', bookingStatusFilter);
-          if (bookingFilters.search) params.set('search', bookingFilters.search);
-          if (bookingFilters.travelDate) params.set('travel_date', bookingFilters.travelDate);
+          const params = bookingListParams(bookingStatusFilter, bookingFilters, 1);
           const [bRes, dRes, vRes] = await Promise.all([
-            apiRequest<{ items: Booking[] }>(`/admin/bookings?${params}`),
+            apiRequest<{ items: Booking[]; total: number }>(`/admin/bookings?${params}`),
             apiRequest<Driver[]>('/admin/drivers'),
             apiRequest<Vehicle[]>('/admin/vehicles'),
           ]);
           if (loadId !== latestLoad.current) return;
           setBookings(bRes.items);
+          setBookingsTotal(bRes.total);
           setDrivers(dRes);
           setVehicles(vRes);
         } else if (mod === 'customers') {
-          const res = await apiRequest<{ items: User[] }>('/admin/customers');
+          const res = await apiRequest<{ items: User[]; total: number }>(`/admin/customers?page=1&page_size=${PAGE_SIZE}`);
+          if (loadId !== latestLoad.current) return;
           setCustomers(res.items);
+          setCustomersTotal(res.total);
         } else if (mod === 'vehicles') {
           setVehicles(await apiRequest<Vehicle[]>('/admin/vehicles'));
         } else if (mod === 'drivers') {
@@ -321,13 +355,40 @@ export default function AdminDashboard() {
           setSessionReady(true);
         }
       } catch (e) {
-        if (loadId === latestLoad.current) handleApiError(e);
+        if (loadId === latestLoad.current) {
+          handleApiError(e);
+          // Signed in, but this module failed (403 for a non-super admin, 429, 500): still show the console.
+          if (!(e instanceof ApiError && e.status === 401)) setSessionReady(true);
+        }
       } finally {
         if (loadId === latestLoad.current) setRefreshing(false);
       }
     },
     [bookingStatusFilter, bookingFilters, handleApiError]
   );
+
+  const loadMore = async (list: 'bookings' | 'customers') => {
+    setLoadingMore(true);
+    try {
+      if (list === 'bookings') {
+        const page = Math.floor(bookings.length / PAGE_SIZE) + 1;
+        const res = await apiRequest<{ items: Booking[]; total: number }>(
+          `/admin/bookings?${bookingListParams(bookingStatusFilter, bookingFilters, page)}`
+        );
+        setBookings((current) => appendUnique(current, res.items));
+        setBookingsTotal(res.total);
+      } else {
+        const page = Math.floor(customers.length / PAGE_SIZE) + 1;
+        const res = await apiRequest<{ items: User[]; total: number }>(`/admin/customers?page=${page}&page_size=${PAGE_SIZE}`);
+        setCustomers((current) => appendUnique(current, res.items));
+        setCustomersTotal(res.total);
+      }
+    } catch (e) {
+      handleApiError(e);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const notificationsLoaded = useRef(false);
 
@@ -463,6 +524,9 @@ export default function AdminDashboard() {
   };
 
   const activeMeta = ALL_MODULES.find((m) => m.id === active) || ALL_MODULES[0];
+  const navGroups = user?.role === 'super_admin'
+    ? NAV_GROUPS
+    : NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((item) => item.id !== 'admins') }));
   const q = searchQuery.trim().toLowerCase();
 
   const filteredVehicles = useMemo(() => {
@@ -520,7 +584,7 @@ export default function AdminDashboard() {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {NAV_GROUPS.map((group) => (
+          {navGroups.map((group) => (
             <div key={group.title} className="space-y-1">
               <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">
                 {group.title}
@@ -588,7 +652,7 @@ export default function AdminDashboard() {
               </button>
             </div>
             <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-              {NAV_GROUPS.map((group) => (
+              {navGroups.map((group) => (
                 <div key={group.title} className="space-y-1">
                   <p className="px-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">
                     {group.title}
@@ -780,7 +844,7 @@ export default function AdminDashboard() {
                 }}
                 aria-label="Refresh data"
                 title="Refresh"
-                className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700 transition"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-blue-700 transition"
               >
                 <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin text-blue-600' : ''}`} />
               </button>
@@ -858,9 +922,9 @@ export default function AdminDashboard() {
                     onClick: () => goToModule('bookings'),
                   },
                   {
-                    label: 'Completed Revenue',
+                    label: 'Booked Revenue',
                     val: formatMoney(String(analytics.projected_revenue), 'INR'),
-                    sub: 'Authoritative INR total',
+                    sub: 'Confirmed, on-trip & completed',
                     icon: IndianRupee,
                     accent: 'from-emerald-500 to-teal-600',
                     onClick: () => goToModule('bookings'),
@@ -900,7 +964,7 @@ export default function AdminDashboard() {
                   <button
                     type="button"
                     onClick={() => goToModule('bookings')}
-                    className="text-xs font-semibold text-blue-700 hover:underline"
+                    className="inline-flex min-h-8 items-center px-1 text-xs font-semibold text-blue-700 hover:underline"
                   >
                     View all →
                   </button>
@@ -912,11 +976,11 @@ export default function AdminDashboard() {
                     {bookings.slice(0, 6).map((b) => (
                       <div
                         key={b.id}
-                        className="rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                        className="min-w-0 rounded-xl border border-slate-100 bg-slate-50/60 p-3.5 flex flex-wrap items-center justify-between gap-3"
                       >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[11px] font-bold text-blue-700">{b.booking_reference}</span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="break-all text-[11px] font-bold text-blue-700">{b.booking_reference}</span>
                             <StatusBadge status={b.status} />
                           </div>
                           <p className="mt-1 text-sm font-bold text-slate-900 truncate">
@@ -931,7 +995,7 @@ export default function AdminDashboard() {
                           <button
                             type="button"
                             onClick={() => goToModule('bookings')}
-                            className="mt-1 text-[11px] font-semibold text-blue-700 hover:underline"
+                            className="mt-1 inline-flex min-h-8 items-center px-1 text-[11px] font-semibold text-blue-700 hover:underline"
                           >
                             Manage
                           </button>
@@ -1152,6 +1216,14 @@ export default function AdminDashboard() {
                   ))}
                 </div>
               )}
+              {bookingsTotal > bookings.length && (
+                <div className="flex items-center justify-center gap-3 text-xs text-slate-600">
+                  <span>Showing {bookings.length} of {bookingsTotal}</span>
+                  <button type="button" disabled={loadingMore} onClick={() => loadMore('bookings')} className="h-9 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                    {loadingMore ? 'Loading…' : 'Load more'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1274,6 +1346,14 @@ export default function AdminDashboard() {
                   </table>
                 </div>
               </div>
+              {customersTotal > customers.length && (
+                <div className="flex items-center justify-center gap-3 text-xs text-slate-600">
+                  <span>Showing {customers.length} of {customersTotal}</span>
+                  <button type="button" disabled={loadingMore} onClick={() => loadMore('customers')} className="h-9 rounded-xl border border-slate-300 bg-white px-4 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+                    {loadingMore ? 'Loading…' : 'Load more'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -1296,9 +1376,7 @@ export default function AdminDashboard() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     try {
-                      const computedSlug =
-                        newVehicle.slug.trim() ||
-                        newVehicle.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                      const computedSlug = slugFor(newVehicle.slug, newVehicle.name, 'car');
                       await apiRequest('/admin/vehicles', {
                         method: 'POST',
                         body: JSON.stringify({
@@ -1335,35 +1413,35 @@ export default function AdminDashboard() {
                   <h2 className="text-base font-bold text-slate-900">Add New Car to Fleet</h2>
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Car Name *</label>
-                      <input required placeholder="e.g. Honda City" value={newVehicle.name} onChange={(e) => setNewVehicle({ ...newVehicle, name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <label htmlFor="adm-field-1416" className="mb-1 block text-[11px] font-semibold text-slate-600">Car Name *</label>
+                      <input id="adm-field-1416" required placeholder="e.g. Honda City" value={newVehicle.name} onChange={(e) => setNewVehicle({ ...newVehicle, name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Slug (auto if blank)</label>
-                      <input placeholder="e.g. honda-city" value={newVehicle.slug} onChange={(e) => setNewVehicle({ ...newVehicle, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <label htmlFor="adm-field-1420" className="mb-1 block text-[11px] font-semibold text-slate-600">Web name (optional — made from the name)</label>
+                      <input id="adm-field-1420" placeholder="e.g. honda-city" value={newVehicle.slug} onChange={(e) => setNewVehicle({ ...newVehicle, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Category *</label>
-                      <input required value={newVehicle.category} onChange={(e) => setNewVehicle({ ...newVehicle, category: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <label htmlFor="adm-field-1424" className="mb-1 block text-[11px] font-semibold text-slate-600">Category *</label>
+                      <input id="adm-field-1424" required value={newVehicle.category} onChange={(e) => setNewVehicle({ ...newVehicle, category: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Seats *</label>
-                      <input required type="number" min={1} max={20} value={newVehicle.passenger_capacity} onChange={(e) => setNewVehicle({ ...newVehicle, passenger_capacity: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <label htmlFor="adm-field-1428" className="mb-1 block text-[11px] font-semibold text-slate-600">Seats *</label>
+                      <input id="adm-field-1428" required type="number" min={1} max={20} value={newVehicle.passenger_capacity} onChange={(e) => setNewVehicle({ ...newVehicle, passenger_capacity: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Price Per Km (₹) *</label>
-                      <input required value={newVehicle.per_km_rate} onChange={(e) => setNewVehicle({ ...newVehicle, per_km_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
+                      <label htmlFor="adm-field-1432" className="mb-1 block text-[11px] font-semibold text-slate-600">Price Per Km (₹) *</label>
+                      <input id="adm-field-1432" required value={newVehicle.per_km_rate} onChange={(e) => setNewVehicle({ ...newVehicle, per_km_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Hourly / Daily Rate (₹) *</label>
+                      <span className="mb-1 block text-[11px] font-semibold text-slate-600">Hourly / Daily Rate (₹) *</span>
                       <div className="grid grid-cols-2 gap-2">
-                        <input required placeholder="Hourly" value={newVehicle.hourly_rate} onChange={(e) => setNewVehicle({ ...newVehicle, hourly_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
-                        <input required placeholder="Daily" value={newVehicle.daily_rate} onChange={(e) => setNewVehicle({ ...newVehicle, daily_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                        <input required aria-label="Hourly rate (₹)" placeholder="Hourly" value={newVehicle.hourly_rate} onChange={(e) => setNewVehicle({ ...newVehicle, hourly_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                        <input required aria-label="Daily rate (₹)" placeholder="Daily" value={newVehicle.daily_rate} onChange={(e) => setNewVehicle({ ...newVehicle, daily_rate: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                       </div>
                     </div>
                     <div className="sm:col-span-2">
-                      <label className="mb-1 block text-[11px] font-semibold text-slate-600">Short Description</label>
-                      <input placeholder="e.g. Clean AC & Non-AC 4-seater sedan" value={newVehicle.tagline} onChange={(e) => setNewVehicle({ ...newVehicle, tagline: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <label htmlFor="adm-field-1443" className="mb-1 block text-[11px] font-semibold text-slate-600">Short Description</label>
+                      <input id="adm-field-1443" placeholder="e.g. Clean AC & Non-AC 4-seater sedan" value={newVehicle.tagline} onChange={(e) => setNewVehicle({ ...newVehicle, tagline: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </div>
                     <div className="flex items-end">
                       <label className="h-10 w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 text-xs font-semibold text-blue-700 cursor-pointer">
@@ -1470,29 +1548,30 @@ export default function AdminDashboard() {
                             className="border-t border-slate-100 pt-3 grid gap-2 grid-cols-2"
                           >
                             <div className="col-span-2">
-                              <label className="text-[10px] font-semibold text-slate-500">Car Name</label>
-                              <input required value={String(vehicleEditForm.name || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, name: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1551" className="text-[10px] font-semibold text-slate-500">Car Name</label>
+                              <input id="adm-field-1551" required value={String(vehicleEditForm.name || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, name: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Price / Km (₹)</label>
-                              <input required value={String(vehicleEditForm.per_km_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, per_km_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-blue-700" />
+                              <label htmlFor="adm-field-1555" className="text-[10px] font-semibold text-slate-500">Price / Km (₹)</label>
+                              <input id="adm-field-1555" required value={String(vehicleEditForm.per_km_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, per_km_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-blue-700" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Hourly (₹)</label>
-                              <input required value={String(vehicleEditForm.hourly_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, hourly_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1559" className="text-[10px] font-semibold text-slate-500">Hourly (₹)</label>
+                              <input id="adm-field-1559" required value={String(vehicleEditForm.hourly_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, hourly_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Daily (₹)</label>
-                              <input required value={String(vehicleEditForm.daily_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, daily_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1563" className="text-[10px] font-semibold text-slate-500">Daily (₹)</label>
+                              <input id="adm-field-1563" required value={String(vehicleEditForm.daily_rate || '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, daily_rate: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Seats</label>
-                              <input required type="number" min={1} max={20} value={Number(vehicleEditForm.passenger_capacity || 4)} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, passenger_capacity: Number(e.target.value) })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1567" className="text-[10px] font-semibold text-slate-500">Seats</label>
+                              <input id="adm-field-1567" required type="number" min={1} max={20} value={Number(vehicleEditForm.passenger_capacity || 4)} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, passenger_capacity: Number(e.target.value) })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div className="col-span-2 flex items-center justify-between pt-1">
                               <button
                                 type="button"
                                 onClick={async () => {
+                                  if (!window.confirm(`Delete ${v.name} from the fleet? This cannot be undone.`)) return;
                                   try {
                                     await apiRequest(`/admin/vehicles/${v.id}`, { method: 'DELETE' });
                                     setEditingVehicleId(null);
@@ -1579,7 +1658,10 @@ export default function AdminDashboard() {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   try {
-                    await apiRequest('/admin/drivers', { method: 'POST', body: JSON.stringify(newDriver) });
+                    await apiRequest('/admin/drivers', {
+                      method: 'POST',
+                      body: JSON.stringify({ ...newDriver, experience_years: Number(newDriver.experience_years) || 0 }),
+                    });
                     setMsg('Driver added.');
                     setNewDriver({ full_name: '', phone: '', license_number: '', languages: 'Tamil, English', experience_years: 8 });
                     loadModule('drivers');
@@ -1587,19 +1669,27 @@ export default function AdminDashboard() {
                     handleApiError(ex);
                   }
                 }}
-                className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm grid gap-3 sm:grid-cols-4 items-end"
+                className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm grid gap-3 sm:grid-cols-3 items-end"
               >
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">Driver Name</label>
-                  <input required placeholder="Full Name" value={newDriver.full_name} onChange={(e) => setNewDriver({ ...newDriver, full_name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  <label htmlFor="adm-field-1675" className="mb-1 block text-[11px] font-semibold text-slate-600">Driver Name</label>
+                  <input id="adm-field-1675" required placeholder="Full Name" value={newDriver.full_name} onChange={(e) => setNewDriver({ ...newDriver, full_name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">Phone</label>
-                  <input required placeholder="Mobile Number" value={newDriver.phone} onChange={(e) => setNewDriver({ ...newDriver, phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  <label htmlFor="adm-field-1679" className="mb-1 block text-[11px] font-semibold text-slate-600">Phone</label>
+                  <input id="adm-field-1679" required placeholder="Mobile Number" value={newDriver.phone} onChange={(e) => setNewDriver({ ...newDriver, phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-slate-600">License #</label>
-                  <input required placeholder="TN-45-..." value={newDriver.license_number} onChange={(e) => setNewDriver({ ...newDriver, license_number: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                  <label htmlFor="adm-field-1683" className="mb-1 block text-[11px] font-semibold text-slate-600">License #</label>
+                  <input id="adm-field-1683" required placeholder="TN-45-..." value={newDriver.license_number} onChange={(e) => setNewDriver({ ...newDriver, license_number: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                </div>
+                <div>
+                  <label htmlFor="adm-field-1687" className="mb-1 block text-[11px] font-semibold text-slate-600">Languages</label>
+                  <input id="adm-field-1687" required maxLength={200} placeholder="Tamil, English" value={newDriver.languages} onChange={(e) => setNewDriver({ ...newDriver, languages: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                </div>
+                <div>
+                  <label htmlFor="adm-field-1691" className="mb-1 block text-[11px] font-semibold text-slate-600">Experience (years)</label>
+                  <input id="adm-field-1691" required type="number" min={0} max={60} value={newDriver.experience_years} onChange={(e) => setNewDriver({ ...newDriver, experience_years: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                 </div>
                 <button type="submit" className="h-10 rounded-xl bg-blue-700 text-xs font-semibold text-white hover:bg-blue-800">
                   + Add Driver
@@ -1619,6 +1709,7 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={async () => {
+                        if (!window.confirm(`Remove driver ${d.full_name}? This cannot be undone.`)) return;
                         try {
                           await apiRequest(`/admin/drivers/${d.id}`, { method: 'DELETE' });
                           setMsg(`Removed driver ${d.full_name}.`);
@@ -1656,9 +1747,7 @@ export default function AdminDashboard() {
                   onSubmit={async (e) => {
                     e.preventDefault();
                     try {
-                      const computedSlug =
-                        newDest.slug.trim() ||
-                        newDest.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+                      const computedSlug = slugFor(newDest.slug, newDest.name, 'route');
                       await apiRequest('/admin/destinations', {
                         method: 'POST',
                         body: JSON.stringify({ ...newDest, slug: computedSlug }),
@@ -1684,36 +1773,36 @@ export default function AdminDashboard() {
                   className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm grid gap-3 sm:grid-cols-3"
                 >
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Slug (auto if blank)</label>
-                    <input placeholder="e.g. trichy-thanjavur" value={newDest.slug} onChange={(e) => setNewDest({ ...newDest, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1776" className="mb-1 block text-[11px] font-semibold text-slate-600">Web name (optional — made from the name)</label>
+                    <input id="adm-field-1776" placeholder="e.g. trichy-thanjavur" value={newDest.slug} onChange={(e) => setNewDest({ ...newDest, slug: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Route Name</label>
-                    <input required placeholder="Trichy → Thanjavur" value={newDest.name} onChange={(e) => setNewDest({ ...newDest, name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1780" className="mb-1 block text-[11px] font-semibold text-slate-600">Route Name</label>
+                    <input id="adm-field-1780" required placeholder="Trichy → Thanjavur" value={newDest.name} onChange={(e) => setNewDest({ ...newDest, name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Region</label>
-                    <input required placeholder="Tamil Nadu" value={newDest.region} onChange={(e) => setNewDest({ ...newDest, region: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1784" className="mb-1 block text-[11px] font-semibold text-slate-600">Region</label>
+                    <input id="adm-field-1784" required placeholder="Tamil Nadu" value={newDest.region} onChange={(e) => setNewDest({ ...newDest, region: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Distance (km)</label>
-                    <input required type="number" min={1} value={newDest.distance_km} onChange={(e) => setNewDest({ ...newDest, distance_km: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1788" className="mb-1 block text-[11px] font-semibold text-slate-600">Distance (km)</label>
+                    <input id="adm-field-1788" required type="number" min={1} value={newDest.distance_km} onChange={(e) => setNewDest({ ...newDest, distance_km: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Duration</label>
-                    <input required placeholder="1h 30m" value={newDest.estimated_duration} onChange={(e) => setNewDest({ ...newDest, estimated_duration: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1792" className="mb-1 block text-[11px] font-semibold text-slate-600">Duration</label>
+                    <input id="adm-field-1792" required placeholder="1h 30m" value={newDest.estimated_duration} onChange={(e) => setNewDest({ ...newDest, estimated_duration: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Starting Fare (₹)</label>
-                    <input required value={newDest.starting_price} onChange={(e) => setNewDest({ ...newDest, starting_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1796" className="mb-1 block text-[11px] font-semibold text-slate-600">Starting Fare (₹)</label>
+                    <input id="adm-field-1796" required value={newDest.starting_price} onChange={(e) => setNewDest({ ...newDest, starting_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div className="sm:col-span-3">
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Summary</label>
-                    <input placeholder="Short route description shown on user website" value={newDest.summary} onChange={(e) => setNewDest({ ...newDest, summary: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1800" className="mb-1 block text-[11px] font-semibold text-slate-600">Summary</label>
+                    <input id="adm-field-1800" placeholder="Short route description shown on user website" value={newDest.summary} onChange={(e) => setNewDest({ ...newDest, summary: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="mb-1 block text-[11px] font-semibold text-slate-600">Route Image URL</label>
-                    <input required placeholder="/images/..." value={newDest.image_url} onChange={(e) => setNewDest({ ...newDest, image_url: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                    <label htmlFor="adm-field-1804" className="mb-1 block text-[11px] font-semibold text-slate-600">Route Image URL</label>
+                    <input id="adm-field-1804" required placeholder="/images/..." value={newDest.image_url} onChange={(e) => setNewDest({ ...newDest, image_url: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                   </div>
                   <div className="flex items-end gap-2">
                     <label className="h-10 flex-1 flex items-center justify-center gap-2 rounded-xl border border-dashed border-blue-300 bg-blue-50/50 px-3 text-xs font-semibold text-blue-700 cursor-pointer hover:bg-blue-50">
@@ -1784,21 +1873,21 @@ export default function AdminDashboard() {
                             className="border-t border-slate-100 pt-3 grid gap-2 grid-cols-2"
                           >
                             <div className="col-span-2">
-                              <label className="text-[10px] font-semibold text-slate-500">Route Name</label>
-                              <input required value={String(destEditForm.name || '')} onChange={(e) => setDestEditForm({ ...destEditForm, name: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1876" className="text-[10px] font-semibold text-slate-500">Route Name</label>
+                              <input id="adm-field-1876" required value={String(destEditForm.name || '')} onChange={(e) => setDestEditForm({ ...destEditForm, name: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Distance (km)</label>
-                              <input required type="number" min={1} max={20000} value={Number(destEditForm.distance_km || 0)} onChange={(e) => setDestEditForm({ ...destEditForm, distance_km: Number(e.target.value) })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-blue-700" />
+                              <label htmlFor="adm-field-1880" className="text-[10px] font-semibold text-slate-500">Distance (km)</label>
+                              <input id="adm-field-1880" required type="number" min={1} max={20000} value={Number(destEditForm.distance_km || 0)} onChange={(e) => setDestEditForm({ ...destEditForm, distance_km: Number(e.target.value) })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs font-bold text-blue-700" />
                             </div>
                             <div>
-                              <label className="text-[10px] font-semibold text-slate-500">Duration</label>
-                              <input required value={String(destEditForm.estimated_duration || '')} onChange={(e) => setDestEditForm({ ...destEditForm, estimated_duration: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1884" className="text-[10px] font-semibold text-slate-500">Duration</label>
+                              <input id="adm-field-1884" required value={String(destEditForm.estimated_duration || '')} onChange={(e) => setDestEditForm({ ...destEditForm, estimated_duration: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div className="col-span-2 flex items-end gap-2">
                               <div className="flex-1">
-                                <label className="text-[10px] font-semibold text-slate-500">Route Image URL</label>
-                                <input required value={String(destEditForm.image_url || '')} onChange={(e) => setDestEditForm({ ...destEditForm, image_url: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                                <label htmlFor="adm-field-1889" className="text-[10px] font-semibold text-slate-500">Route Image URL</label>
+                                <input id="adm-field-1889" required value={String(destEditForm.image_url || '')} onChange={(e) => setDestEditForm({ ...destEditForm, image_url: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                               </div>
                               <label className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-dashed border-blue-300 bg-blue-50 px-2.5 text-[11px] font-semibold text-blue-700 hover:bg-blue-100">
                                 <Upload className="h-3.5 w-3.5" /> Photo
@@ -1809,8 +1898,8 @@ export default function AdminDashboard() {
                               </label>
                             </div>
                             <div className="col-span-2">
-                              <label className="text-[10px] font-semibold text-slate-500">Starting Fare (₹)</label>
-                              <input required value={String(destEditForm.starting_price || '')} onChange={(e) => setDestEditForm({ ...destEditForm, starting_price: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <label htmlFor="adm-field-1901" className="text-[10px] font-semibold text-slate-500">Starting Fare (₹)</label>
+                              <input id="adm-field-1901" required value={String(destEditForm.starting_price || '')} onChange={(e) => setDestEditForm({ ...destEditForm, starting_price: e.target.value })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <div className="col-span-2 flex justify-end gap-1.5 pt-1">
                               <button type="button" onClick={() => setEditingDestId(null)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600">
@@ -1844,6 +1933,7 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={async () => {
+                                if (!window.confirm(`Delete the route ${d.name}? This cannot be undone.`)) return;
                                 try {
                                   await apiRequest(`/admin/destinations/${d.id}`, { method: 'DELETE' });
                                   setMsg(`Deleted route ${d.name}.`);
@@ -1853,7 +1943,7 @@ export default function AdminDashboard() {
                                   handleApiError(ex);
                                 }
                               }}
-                              className="text-xs font-semibold text-rose-600 hover:underline"
+                              className="inline-flex min-h-8 items-center px-1 text-xs font-semibold text-rose-600 hover:underline"
                             >
                               Delete
                             </button>
@@ -1911,8 +2001,8 @@ export default function AdminDashboard() {
                         className="border-t border-slate-100 pt-3 grid gap-2 grid-cols-2 text-xs"
                       >
                         <div className="col-span-2">
-                          <label className="text-[10px] font-semibold text-slate-500">Rule Name</label>
-                          <input
+                          <label htmlFor="adm-field-2004" className="text-[10px] font-semibold text-slate-500">Rule Name</label>
+                          <input id="adm-field-2004"
                             required
                             value={pricingEditForm.name}
                             onChange={(e) => setPricingEditForm({ ...pricingEditForm, name: e.target.value })}
@@ -1920,8 +2010,8 @@ export default function AdminDashboard() {
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-semibold text-slate-500">Multiplier</label>
-                          <input
+                          <label htmlFor="adm-field-2013" className="text-[10px] font-semibold text-slate-500">Multiplier</label>
+                          <input id="adm-field-2013"
                             required
                             value={pricingEditForm.multiplier}
                             onChange={(e) => setPricingEditForm({ ...pricingEditForm, multiplier: e.target.value })}
@@ -1929,8 +2019,8 @@ export default function AdminDashboard() {
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-semibold text-slate-500">Min Hours</label>
-                          <input
+                          <label htmlFor="adm-field-2022" className="text-[10px] font-semibold text-slate-500">Min Hours</label>
+                          <input id="adm-field-2022"
                             required
                             type="number"
                             min={1}
@@ -1941,8 +2031,8 @@ export default function AdminDashboard() {
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-semibold text-slate-500">Night Fee (%)</label>
-                          <input
+                          <label htmlFor="adm-field-2034" className="text-[10px] font-semibold text-slate-500">Night Fee (%)</label>
+                          <input id="adm-field-2034"
                             required
                             value={pricingEditForm.night_surcharge_pct}
                             onChange={(e) => setPricingEditForm({ ...pricingEditForm, night_surcharge_pct: e.target.value })}
@@ -1950,8 +2040,8 @@ export default function AdminDashboard() {
                           />
                         </div>
                         <div>
-                          <label className="text-[10px] font-semibold text-slate-500">Cancel Window (h)</label>
-                          <input
+                          <label htmlFor="adm-field-2043" className="text-[10px] font-semibold text-slate-500">Cancel Window (h)</label>
+                          <input id="adm-field-2043"
                             required
                             type="number"
                             min={0}
@@ -2001,24 +2091,27 @@ export default function AdminDashboard() {
                         <button
                           type="button"
                           onClick={async () => {
-                            try {
-                              await apiRequest(`/admin/pricing/${rule.id}`, {
-                                method: 'PUT',
-                                body: JSON.stringify({
-                                  name: rule.name,
-                                  multiplier: rule.multiplier,
-                                  min_hours: rule.min_hours,
-                                  night_surcharge_pct: rule.night_surcharge_pct,
-                                  cancellation_window_hours: rule.cancellation_window_hours,
-                                  is_active: !rule.is_active,
-                                }),
-                              });
-                              setMsg('Pricing rule updated.');
-                              loadModule('pricing');
-                              reloadSite();
-                            } catch (ex) {
-                              handleApiError(ex);
-                            }
+                            const toggleRule = async () => {
+                              try {
+                                await apiRequest(`/admin/pricing/${rule.id}`, {
+                                  method: 'PUT',
+                                  body: JSON.stringify({
+                                    name: rule.name,
+                                    multiplier: rule.multiplier,
+                                    min_hours: rule.min_hours,
+                                    night_surcharge_pct: rule.night_surcharge_pct,
+                                    cancellation_window_hours: rule.cancellation_window_hours,
+                                    is_active: !rule.is_active,
+                                  }),
+                                });
+                                setMsg('Pricing rule updated.');
+                                loadModule('pricing');
+                                reloadSite();
+                              } catch (ex) {
+                                handleApiError(ex, toggleRule);
+                              }
+                            };
+                            await toggleRule();
                           }}
                           className={`flex-1 h-10 rounded-xl text-xs font-semibold transition ${
                             rule.is_active
@@ -2075,6 +2168,7 @@ export default function AdminDashboard() {
                     <button
                       type="button"
                       onClick={async () => {
+                        if (!window.confirm('Delete this review? This cannot be undone.')) return;
                         try {
                           await apiRequest(`/admin/reviews/${r.id}`, { method: 'DELETE' });
                           setMsg('Review deleted.');
@@ -2114,35 +2208,35 @@ export default function AdminDashboard() {
                   handleApiError(ex);
                 }
               }}
-              className="grid gap-6 lg:grid-cols-12"
+              className="grid grid-cols-1 gap-6 lg:grid-cols-12"
             >
-              <div className="lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
+              <div className="min-w-0 lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm space-y-4">
                 <h2 className="text-base font-bold text-slate-900">Direct Channels</h2>
                 <div className="grid gap-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Phone</label>
-                    <input value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+                    <label htmlFor="adm-field-2217" className="mb-1 block text-xs font-semibold text-slate-600">Phone</label>
+                    <input id="adm-field-2217" value={contact.phone} onChange={(e) => setContact({ ...contact, phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">WhatsApp</label>
-                    <input value={contact.whatsapp} onChange={(e) => setContact({ ...contact, whatsapp: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+                    <label htmlFor="adm-field-2221" className="mb-1 block text-xs font-semibold text-slate-600">WhatsApp</label>
+                    <input id="adm-field-2221" value={contact.whatsapp} onChange={(e) => setContact({ ...contact, whatsapp: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Email</label>
-                    <input value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+                    <label htmlFor="adm-field-2225" className="mb-1 block text-xs font-semibold text-slate-600">Email</label>
+                    <input id="adm-field-2225" value={contact.email} onChange={(e) => setContact({ ...contact, email: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Instagram URL</label>
-                    <input value={contact.instagram} onChange={(e) => setContact({ ...contact, instagram: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+                    <label htmlFor="adm-field-2229" className="mb-1 block text-xs font-semibold text-slate-600">Instagram URL</label>
+                    <input id="adm-field-2229" value={contact.instagram} onChange={(e) => setContact({ ...contact, instagram: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-600">Instagram Handle</label>
-                    <input value={contact.instagram_handle} onChange={(e) => setContact({ ...contact, instagram_handle: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
+                    <label htmlFor="adm-field-2233" className="mb-1 block text-xs font-semibold text-slate-600">Instagram Handle</label>
+                    <input id="adm-field-2233" value={contact.instagram_handle} onChange={(e) => setContact({ ...contact, instagram_handle: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-sm" />
                   </div>
                 </div>
               </div>
 
-              <div className="lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm flex flex-col justify-between space-y-4">
+              <div className="min-w-0 lg:col-span-6 rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm flex flex-col justify-between space-y-4">
                 <div className="space-y-4">
                   <div>
                     <h2 className="text-base font-bold text-slate-900">Company &amp; Branch Locations</h2>
@@ -2154,7 +2248,7 @@ export default function AdminDashboard() {
                       value={newCompanyLocation}
                       onChange={(e) => setNewCompanyLocation(e.target.value)}
                       placeholder="Add new location (e.g. Central Bus Stand, Trichy)"
-                      className="h-10 flex-1 rounded-xl border border-slate-300 px-3 text-xs"
+                      className="h-10 min-w-0 flex-1 rounded-xl border border-slate-300 px-3 text-xs"
                     />
                     <button
                       type="button"
@@ -2183,7 +2277,7 @@ export default function AdminDashboard() {
                             href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(loc)}`}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-blue-700 hover:underline inline-flex items-center gap-0.5"
+                            className="text-blue-700 hover:underline inline-flex min-h-8 items-center gap-0.5 px-1"
                           >
                             Map <ExternalLink className="h-3 w-3" />
                           </a>
@@ -2194,7 +2288,7 @@ export default function AdminDashboard() {
                                 const list = (contact.locations || [contact.headquarters]).filter((_, i) => i !== idx);
                                 setContact({ ...contact, locations: list, headquarters: list[0] || contact.headquarters });
                               }}
-                              className="font-semibold text-rose-600 hover:underline"
+                              className="inline-flex min-h-8 items-center px-1 font-semibold text-rose-600 hover:underline"
                             >
                               Remove
                             </button>
@@ -2232,20 +2326,20 @@ export default function AdminDashboard() {
                 <h2 className="text-base font-bold text-slate-900">Homepage Hero Copy</h2>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Brand Name</label>
-                <input value={content.brand_name} onChange={(e) => setContent({ ...content, brand_name: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
+                <label htmlFor="adm-field-2329" className="mb-1 block text-xs font-semibold text-slate-600">Brand Name</label>
+                <input id="adm-field-2329" value={content.brand_name} onChange={(e) => setContent({ ...content, brand_name: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Hero Eyebrow</label>
-                <input value={content.hero_eyebrow} onChange={(e) => setContent({ ...content, hero_eyebrow: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
+                <label htmlFor="adm-field-2333" className="mb-1 block text-xs font-semibold text-slate-600">Hero Eyebrow</label>
+                <input id="adm-field-2333" value={content.hero_eyebrow} onChange={(e) => setContent({ ...content, hero_eyebrow: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Hero Headline</label>
-                <input value={content.hero_headline} onChange={(e) => setContent({ ...content, hero_headline: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
+                <label htmlFor="adm-field-2337" className="mb-1 block text-xs font-semibold text-slate-600">Hero Headline</label>
+                <input id="adm-field-2337" value={content.hero_headline} onChange={(e) => setContent({ ...content, hero_headline: e.target.value })} className="h-11 w-full rounded-xl border border-slate-300 px-4 text-sm" />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-600">Hero Subheadline</label>
-                <textarea rows={2} value={content.hero_subheadline} onChange={(e) => setContent({ ...content, hero_subheadline: e.target.value })} className="w-full rounded-xl border border-slate-300 p-4 text-sm" />
+                <label htmlFor="adm-field-2341" className="mb-1 block text-xs font-semibold text-slate-600">Hero Subheadline</label>
+                <textarea id="adm-field-2341" rows={2} value={content.hero_subheadline} onChange={(e) => setContent({ ...content, hero_subheadline: e.target.value })} className="w-full rounded-xl border border-slate-300 p-4 text-sm" />
               </div>
               <button type="submit" className="h-11 rounded-xl bg-blue-700 px-6 text-sm font-semibold text-white hover:bg-blue-800">
                 Publish Content
@@ -2278,7 +2372,7 @@ export default function AdminDashboard() {
               >
                 <input required type="email" placeholder="Admin Email" value={newAdmin.email} onChange={(e) => setNewAdmin({ ...newAdmin, email: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <input required placeholder="Full Name" value={newAdmin.full_name} onChange={(e) => setNewAdmin({ ...newAdmin, full_name: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
-                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password" aria-label="Password" placeholder="Password (8+ chars, uppercase, symbol)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
+                <input required type="password" minLength={8} maxLength={128} autoComplete="new-password" aria-label="Password" placeholder="Password (8+ chars: upper, lower, digit, symbol)" value={newAdmin.password} onChange={(e) => setNewAdmin({ ...newAdmin, password: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs" />
                 <select value={newAdmin.role} onChange={(e) => setNewAdmin({ ...newAdmin, role: e.target.value })} className="h-10 rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="admin">Admin</option>
                   <option value="super_admin">Super Admin</option>
@@ -2343,8 +2437,8 @@ export default function AdminDashboard() {
             >
               <div className="grid gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Currency</label>
-                  <select
+                  <label htmlFor="adm-field-2440" className="mb-1 block text-xs font-semibold text-slate-600">Currency</label>
+                  <select id="adm-field-2440"
                     value={sysSettings.currency}
                     onChange={(e) => setSysSettings({ ...sysSettings, currency: e.target.value })}
                     className="h-11 w-full rounded-xl border border-slate-300 px-3 text-sm"
@@ -2355,8 +2449,8 @@ export default function AdminDashboard() {
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-600">Default Cancellation Window (Hours)</label>
-                  <input
+                  <label htmlFor="adm-field-2452" className="mb-1 block text-xs font-semibold text-slate-600">Default Cancellation Window (Hours)</label>
+                  <input id="adm-field-2452"
                     type="number"
                     value={sysSettings.default_cancellation_hours}
                     onChange={(e) => setSysSettings({ ...sysSettings, default_cancellation_hours: Number(e.target.value) })}
@@ -2434,55 +2528,56 @@ export default function AdminDashboard() {
               className="grid gap-3 sm:grid-cols-2 text-xs"
             >
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Trip Type</label>
-                <select value={String(bookingForm.trip_type)} onChange={(e) => setBookingForm({ ...bookingForm, trip_type: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
+                <label htmlFor="adm-field-2531" className="mb-1 block font-semibold text-slate-600">Trip Type</label>
+                <select id="adm-field-2531" value={String(bookingForm.trip_type)} onChange={(e) => setBookingForm({ ...bookingForm, trip_type: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="outstation">Outstation</option>
                   <option value="local">Local Hourly</option>
+                  <option value="airport">Airport</option>
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Status</label>
-                <select value={String(bookingForm.status)} onChange={(e) => setBookingForm({ ...bookingForm, status: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
-                  {['pending', 'confirmed', 'assigned', 'in_progress', 'completed', 'cancelled', 'rejected'].map((s) => (
-                    <option key={s} value={s}>{s.toUpperCase()}</option>
+                <label htmlFor="adm-field-2539" className="mb-1 block font-semibold text-slate-600">Status</label>
+                <select id="adm-field-2539" value={String(bookingForm.status)} onChange={(e) => setBookingForm({ ...bookingForm, status: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
+                  {[editingBooking.status, ...(NEXT_STATUSES[editingBooking.status] || [])].map((s) => (
+                    <option key={s} value={s}>{s.replace('_', ' ').toUpperCase()}</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Pickup Location</label>
-                <input required value={String(bookingForm.pickup_location || '')} onChange={(e) => setBookingForm({ ...bookingForm, pickup_location: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2547" className="mb-1 block font-semibold text-slate-600">Pickup Location</label>
+                <input id="adm-field-2547" required value={String(bookingForm.pickup_location || '')} onChange={(e) => setBookingForm({ ...bookingForm, pickup_location: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Destination</label>
-                <input required value={String(bookingForm.destination_text || '')} onChange={(e) => setBookingForm({ ...bookingForm, destination_text: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2551" className="mb-1 block font-semibold text-slate-600">Destination</label>
+                <input id="adm-field-2551" required value={String(bookingForm.destination_text || '')} onChange={(e) => setBookingForm({ ...bookingForm, destination_text: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Travel Date</label>
-                <input type="date" required value={String(bookingForm.travel_date || '')} onChange={(e) => setBookingForm({ ...bookingForm, travel_date: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2555" className="mb-1 block font-semibold text-slate-600">Travel Date</label>
+                <input id="adm-field-2555" type="date" required value={String(bookingForm.travel_date || '')} onChange={(e) => setBookingForm({ ...bookingForm, travel_date: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Return Date</label>
-                <input type="date" value={String(bookingForm.return_date || '')} onChange={(e) => setBookingForm({ ...bookingForm, return_date: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2559" className="mb-1 block font-semibold text-slate-600">Return Date</label>
+                <input id="adm-field-2559" type="date" value={String(bookingForm.return_date || '')} onChange={(e) => setBookingForm({ ...bookingForm, return_date: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Pickup Time</label>
-                <input type="time" required value={String(bookingForm.pickup_time || '')} onChange={(e) => setBookingForm({ ...bookingForm, pickup_time: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2563" className="mb-1 block font-semibold text-slate-600">Pickup Time</label>
+                <input id="adm-field-2563" type="time" required value={String(bookingForm.pickup_time || '')} onChange={(e) => setBookingForm({ ...bookingForm, pickup_time: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Passengers</label>
-                <input type="number" min={1} max={20} required value={Number(bookingForm.passengers || 1)} onChange={(e) => setBookingForm({ ...bookingForm, passengers: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2567" className="mb-1 block font-semibold text-slate-600">Passengers</label>
+                <input id="adm-field-2567" type="number" min={1} max={20} required value={Number(bookingForm.passengers || 1)} onChange={(e) => setBookingForm({ ...bookingForm, passengers: Number(e.target.value) })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Assigned Car</label>
-                <select value={String(bookingForm.vehicle_id || '')} onChange={(e) => setBookingForm({ ...bookingForm, vehicle_id: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
+                <label htmlFor="adm-field-2571" className="mb-1 block font-semibold text-slate-600">Assigned Car</label>
+                <select id="adm-field-2571" value={String(bookingForm.vehicle_id || '')} onChange={(e) => setBookingForm({ ...bookingForm, vehicle_id: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
                   {vehicles.map((v) => (
                     <option key={v.id} value={v.id}>{v.name} ({v.passenger_capacity}S)</option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Assigned Driver</label>
-                <select value={String(bookingForm.driver_id || '')} onChange={(e) => setBookingForm({ ...bookingForm, driver_id: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
+                <label htmlFor="adm-field-2579" className="mb-1 block font-semibold text-slate-600">Assigned Driver</label>
+                <select id="adm-field-2579" value={String(bookingForm.driver_id || '')} onChange={(e) => setBookingForm({ ...bookingForm, driver_id: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs">
                   <option value="">Unassigned</option>
                   {drivers.map((d) => (
                     <option key={d.id} value={d.id}>{d.full_name} ({d.status})</option>
@@ -2490,28 +2585,28 @@ export default function AdminDashboard() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Customer Name</label>
-                <input required value={String(bookingForm.customer_name || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2588" className="mb-1 block font-semibold text-slate-600">Customer Name</label>
+                <input id="adm-field-2588" required value={String(bookingForm.customer_name || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_name: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Customer Phone</label>
-                <input required value={String(bookingForm.customer_phone || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2592" className="mb-1 block font-semibold text-slate-600">Customer Phone</label>
+                <input id="adm-field-2592" required value={String(bookingForm.customer_phone || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_phone: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Customer Email</label>
-                <input type="email" required value={String(bookingForm.customer_email || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_email: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2596" className="mb-1 block font-semibold text-slate-600">Customer Email</label>
+                <input id="adm-field-2596" type="email" required value={String(bookingForm.customer_email || '')} onChange={(e) => setBookingForm({ ...bookingForm, customer_email: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-slate-600">Quoted Price (₹)</label>
-                <input placeholder="Fare to be confirmed" value={String(bookingForm.quoted_price ?? '')} onChange={(e) => setBookingForm({ ...bookingForm, quoted_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
+                <label htmlFor="adm-field-2600" className="mb-1 block font-semibold text-slate-600">Quoted Price (₹)</label>
+                <input id="adm-field-2600" placeholder="Fare to be confirmed" value={String(bookingForm.quoted_price ?? '')} onChange={(e) => setBookingForm({ ...bookingForm, quoted_price: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs font-bold text-blue-700" />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block font-semibold text-slate-600">Cabin / Special Requirements</label>
-                <input value={String(bookingForm.requirements || '')} onChange={(e) => setBookingForm({ ...bookingForm, requirements: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2604" className="mb-1 block font-semibold text-slate-600">Cabin / Special Requirements</label>
+                <input id="adm-field-2604" value={String(bookingForm.requirements || '')} onChange={(e) => setBookingForm({ ...bookingForm, requirements: e.target.value })} className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
               <div className="sm:col-span-2">
-                <label className="mb-1 block font-semibold text-slate-600">Admin Note (optional)</label>
-                <input value={String(bookingForm.note || '')} onChange={(e) => setBookingForm({ ...bookingForm, note: e.target.value })} placeholder="Reason or note for timeline..." className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                <label htmlFor="adm-field-2608" className="mb-1 block font-semibold text-slate-600">Note to customer (optional, shown on their tracking page)</label>
+                <input id="adm-field-2608" value={String(bookingForm.note || '')} onChange={(e) => setBookingForm({ ...bookingForm, note: e.target.value })} maxLength={300} placeholder="e.g. Driver will call 30 minutes before pickup" className="h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
               </div>
 
               {editingBooking.status_history.length > 0 && (

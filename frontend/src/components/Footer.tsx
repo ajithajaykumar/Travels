@@ -69,8 +69,8 @@ export function Footer() {
           <span className="font-semibold text-slate-900 text-sm">{brand}</span>
 
           <div className="flex flex-wrap items-center gap-5 font-medium">
-            <Link to="/booking-history" className="hover:text-blue-700">Booking History</Link>
-            <Link to="/track" className="hover:text-blue-700">Track Booking</Link>
+            <Link to="/booking-history" className="inline-flex min-h-11 items-center hover:text-blue-700">Booking History</Link>
+            <Link to="/track" className="inline-flex min-h-11 items-center hover:text-blue-700">Track Booking</Link>
           </div>
         </div>
       </div>

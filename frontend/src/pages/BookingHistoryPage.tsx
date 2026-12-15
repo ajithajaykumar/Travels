@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Footer } from '../components/Footer';
 import { StatusBadge } from '../components/StatusBadge';
-import { ApiError, apiRequest } from '../lib/api';
+import { apiErrorMessage, apiRequest } from '../lib/api';
 import { getSavedBookings, rememberBooking, trackingPath } from '../lib/bookingHistory';
 import type { BookingStatus } from '../types';
 
@@ -58,7 +58,7 @@ export default function BookingHistoryPage() {
       setOtpCode('');
       setOtpNotice(res.message);
     } catch (err) {
-      setSearchError(err instanceof ApiError ? err.detail : 'Unable to send verification OTP.');
+      setSearchError(apiErrorMessage(err, 'Unable to send verification OTP.'));
     } finally {
       setSearching(false);
     }
@@ -86,7 +86,7 @@ export default function BookingHistoryPage() {
       res.forEach((item) => rememberBooking({ reference: item.booking_reference, travelDate: item.travel_date }));
       setSavedBookings(getSavedBookings());
     } catch (err) {
-      setSearchError(err instanceof ApiError ? err.detail : 'Invalid or expired verification code.');
+      setSearchError(apiErrorMessage(err, 'Invalid or expired verification code.'));
     } finally {
       setSearching(false);
     }
@@ -165,7 +165,7 @@ export default function BookingHistoryPage() {
               </button>
             </div>
           )}
-          {searchError && <p className="text-sm text-rose-600">{searchError}</p>}
+          {searchError && <p role="alert" className="text-sm text-rose-700">{searchError}</p>}
           {matches.length > 0 && (
             <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-slate-50">
               {matches.map((item) => (
@@ -180,7 +180,8 @@ export default function BookingHistoryPage() {
                     </p>
                   </div>
                   <Link
-                    to={`${trackingPath(item.booking_reference)}&phone=${encodeURIComponent(mobile.trim())}`}
+                    to={trackingPath(item.booking_reference)}
+                    state={{ phone: mobile.trim() }}
                     className={actionClass}
                   >
                     Track booking <ArrowRight className="h-4 w-4" aria-hidden="true" />

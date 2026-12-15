@@ -1,5 +1,6 @@
 import { StrictMode, Suspense, lazy } from 'react';
 import { createRoot } from 'react-dom/client';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import './index.css';
 
 const RootApp =
@@ -28,15 +29,17 @@ function enforceTopLevelWindow(): boolean {
 if (enforceTopLevelWindow()) {
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      <Suspense
-        fallback={
-          <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm font-semibold text-blue-700">
-            Loading KGR Travels...
-          </div>
-        }
-      >
-        <RootApp />
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-slate-50 flex items-center justify-center text-sm font-semibold text-blue-700">
+              Loading KGR Travels...
+            </div>
+          }
+        >
+          <RootApp />
+        </Suspense>
+      </ErrorBoundary>
     </StrictMode>
   );
 }

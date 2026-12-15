@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import secrets
 import time
 from collections import defaultdict, deque
 from typing import Deque, Dict
@@ -36,14 +37,17 @@ class SlidingWindowLimiter:
         if self._redis is not None:
             try:
                 rkey = f"rl:{key}"
+                member = f"{now}:{id(self)}:{secrets.token_hex(4)}"
                 pipe = self._redis.pipeline()
                 pipe.zremrangebyscore(rkey, 0, now - window_seconds)
-                pipe.zadd(rkey, {f"{now}:{id(pipe)}": now})
+                pipe.zadd(rkey, {member: now})
                 pipe.zcard(rkey)
                 pipe.expire(rkey, window_seconds)
                 results = await pipe.execute()
                 count = int(results[2])
                 if count > limit:
+                    # Do not count the refused request, or a client that keeps retrying never gets unblocked.
+                    await self._redis.zrem(rkey, member)
                     log_security_event("RATE_LIMIT_EXCEEDED", severity="WARNING", details={"bucket": key, "limit": limit})
                     track_security_anomaly("rate_limit", key, threshold=3, window_seconds=300)
                     raise HTTPException(

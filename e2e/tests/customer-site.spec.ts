@@ -64,7 +64,7 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
 
     // Browser Back should return to Step 1 (Trip Details) without leaving /
     await page.goBack();
-    await expect(page).toHaveURL(/127\.0\.0\.1:5173\/$/);
+    await expect(page).toHaveURL(new RegExp(`^${CUSTOMER_URL}/$`));
     await expect(page.getByLabel('Pickup location')).toHaveValue('Chathiram Bus Stand, Trichy');
 
     // Re-advance and complete booking
@@ -93,9 +93,13 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await expect(popup).toContainText('Booking sent to KGR Travels successfully');
     await expect(popup).not.toContainText(ref);
 
-    // Go to Track Booking page from popup
-    await popup.getByRole('link', { name: 'Track Booking' }).click();
-    await expect(page).toHaveURL(/\/track$/);
+    // The popup sends the guest to My Bookings, where this browser keeps the reference
+    // (the mobile OTP route needs an SMS/WhatsApp provider, which may not be set up).
+    await popup.getByRole('link', { name: 'My Bookings' }).click();
+    await expect(page).toHaveURL(/\/booking-history$/);
+    await expect(page.locator('section[aria-labelledby="saved-bookings"]')).toContainText(ref);
+
+    await page.goto(`${CUSTOMER_URL}/track`, { waitUntil: 'domcontentloaded' });
 
     // Entering registered mobile number starts OTP ownership verification and must NOT reveal Reference ID without valid OTP
     await page.getByLabel('Registered Mobile Number').fill(customerMobile);
@@ -132,6 +136,47 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await expect(page.getByText('No matching reservation found.')).toBeVisible();
   });
 
+  test('TC-C6: Booking from a car card keeps moving forward through all steps', async ({ page }) => {
+    // Regression: after "Book" on a car card, Check Fare used to bounce the visitor back to step 1.
+    await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
+    const firstCar = page.locator('#fleet article').first();
+    const carName = (await firstCar.locator('h3').first().innerText()).trim();
+    await firstCar.getByRole('button', { name: 'Book' }).click();
+
+    await page.getByLabel('Pickup location').fill('Chathiram Bus Stand, Trichy');
+    await page.getByLabel('Destination').fill('Trichy → Madurai & Rameswaram');
+    await page.getByLabel('Pickup date').fill(tomorrowIST());
+    const timeInput = page.getByLabel('Pickup time (IST)');
+    await timeInput.fill('10:30');
+    await timeInput.press('Tab');
+    await page.getByRole('button', { name: 'Check Fare' }).click();
+
+    await expect(page.getByRole('heading', { name: 'Car and Fare' })).toBeVisible();
+    const carSelect = page.locator('#reserve').getByRole('combobox', { name: 'Car', exact: true });
+    await expect(carSelect.locator('option:checked')).toContainText(carName);
+    await page.getByRole('button', { name: 'Review trip' }).click();
+    await expect(page.getByRole('heading', { name: 'Request a Cab' })).toBeVisible();
+    await expect(page.getByLabel('Mobile number')).toBeVisible();
+  });
+
+  test('TC-C7: Booking form refuses a too-short mobile number with a clear message', async ({ page }) => {
+    await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('Pickup location').fill('Chathiram Bus Stand, Trichy');
+    await page.getByLabel('Destination').fill('Trichy → Madurai & Rameswaram');
+    await page.getByLabel('Pickup date').fill(tomorrowIST());
+    const timeInput = page.getByLabel('Pickup time (IST)');
+    await timeInput.fill('10:30');
+    await timeInput.press('Tab');
+    await page.getByRole('button', { name: 'Check Fare' }).click();
+    await page.locator('#reserve').getByRole('combobox', { name: 'Car', exact: true }).selectOption({ index: 1 });
+    await page.getByRole('button', { name: 'Review trip' }).click();
+    await page.getByLabel('Name').fill('Short Number');
+    await page.getByLabel('Mobile number').fill('98765');
+    await page.locator('#reserve').getByLabel('Email').fill('short.number@example.com');
+    await page.getByRole('button', { name: 'Send cab request' }).click();
+    await expect(page.getByRole('alert')).toContainText('valid 10-digit mobile number');
+  });
+
   test('TC-C4: Customer login/register/dashboard routes are removed and redirect to home', async ({ page }) => {
     for (const path of ['/login', '/register', '/dashboard']) {
       await page.goto(`${CUSTOMER_URL}${path}`, { waitUntil: 'domcontentloaded' });
@@ -143,6 +188,10 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: /Well-Maintained AC & Non-AC Cars/i })).toBeVisible();
+    // Wait for the car and route cards: when they arrive they push later sections ~3000px down,
+    // which would move a section the menu is already scrolling to.
+    await page.locator('#fleet button', { hasText: 'Details' }).first().waitFor();
+    await page.locator('#all-routes h4').first().waitFor();
 
     const openDrawer = async () => {
       await page.getByRole('button', { name: 'Open navigation menu' }).click();

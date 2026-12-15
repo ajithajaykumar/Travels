@@ -15,9 +15,11 @@ def _validate_safe_image_url(value: str) -> str:
     v = value.strip()
     if v.startswith("//"):
         raise ValueError("Protocol-relative image URLs are not permitted")
-    if v.startswith("/") or v.startswith("https://"):
+    # Only images served by this site: the Content-Security-Policy (img-src 'self') blocks
+    # pictures from other websites, so an https:// link would show as a broken image.
+    if v.startswith("/"):
         return v
-    raise ValueError("Image URL must be a relative path (/...) or an https:// URL")
+    raise ValueError("Use the Upload button, or a path on this site such as /images/car.webp")
 
 
 def _validate_phone(value: str) -> str:
@@ -97,7 +99,7 @@ class VehicleUpsertRequest(StrictSchema):
     def check_specs(cls, v: dict[str, Any]) -> dict[str, Any]:
         if len(v) > 25:
             raise ValueError("Too many specification entries")
-        cleaned: dict[str, str | int | float | bool | None] = {}
+        cleaned: dict[str, str | int | float | bool | None | list[str]] = {}
         for k, val in v.items():
             key = str(k).strip()
             if not key or len(key) > 64:
@@ -106,8 +108,13 @@ class VehicleUpsertRequest(StrictSchema):
                 cleaned[key] = val.strip()[:200]
             elif isinstance(val, (int, float, bool)) or val is None:
                 cleaned[key] = val
+            elif isinstance(val, list):
+                # Short text lists, e.g. the "amenities" every seeded car has and the public car popup shows.
+                if len(val) > 20 or not all(isinstance(item, str) for item in val):
+                    raise ValueError("Specification lists may hold at most 20 text items")
+                cleaned[key] = [item.strip()[:100] for item in val if item.strip()]
             else:
-                raise ValueError("Specification values must be scalar text, number, or boolean values")
+                raise ValueError("Specification values must be text, numbers, true/false, or a list of text")
         return cleaned
 
 

@@ -50,6 +50,7 @@ from app.schemas.auth import UserPublic
 from app.schemas.booking import BookingOut, BookingStatus, DestinationOut, ReviewOut, VehicleOut
 from app.services.audit import log_audit, notify
 from app.services.email import send_email
+from app.services.fleet import ACTIVE_TRIP_STATUSES, refresh_driver_status
 from app.services.messaging import send_booking_status_whatsapp
 from app.services.pricing import ALLOWED_STATUS_TRANSITIONS
 from app.services.storage import save_validated_image
@@ -180,13 +181,12 @@ async def admin_update_booking_status(
             raise HTTPException(status_code=404, detail="Assigned vehicle not found.")
         booking.vehicle_id = veh.id
 
+    previous_driver_id = booking.driver_id
     if payload.driver_id:
         drv = await db.scalar(select(Driver).where(Driver.id == payload.driver_id))
         if not drv:
             raise HTTPException(status_code=404, detail="Assigned chauffeur not found.")
         booking.driver_id = drv.id
-        if payload.status == "assigned":
-            drv.status = "on_trip"
 
     if payload.status == "assigned" and not booking.driver_id:
         raise HTTPException(status_code=400, detail="Assign a chauffeur before marking status as assigned.")
@@ -196,13 +196,10 @@ async def admin_update_booking_status(
     elif payload.status == "cancelled":
         booking.cancellation_reason = payload.reason or "Cancelled by concierge administration."
 
-    if payload.status == "completed" and booking.driver_id:
-        drv = await db.scalar(select(Driver).where(Driver.id == booking.driver_id))
-        if drv:
-            drv.status = "available"
-
     prev = booking.status
     booking.status = payload.status
+    # Mark the driver busy or free again, including on cancel/reject and when the driver changed.
+    await refresh_driver_status(db, previous_driver_id, booking.driver_id)
     db.add(
         BookingStatusHistory(
             booking_id=booking.id,
@@ -250,6 +247,8 @@ async def admin_update_booking_status(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
         .where(Booking.id == booking.id)
+        # The session keeps objects after commit; without this the old driver/vehicle would be reused.
+        .execution_options(populate_existing=True)
     )
     if updated:
         await send_booking_status_whatsapp(
@@ -291,11 +290,16 @@ async def admin_update_booking_details(
             raise HTTPException(status_code=404, detail="Selected vehicle not found.")
         booking.vehicle_id = veh.id
 
-    if payload.driver_id is not None:
-        drv = await db.scalar(select(Driver).where(Driver.id == payload.driver_id))
-        if not drv:
-            raise HTTPException(status_code=404, detail="Selected driver not found.")
-        booking.driver_id = drv.id
+    previous_driver_id = booking.driver_id
+    if "driver_id" in payload.model_fields_set:
+        # An explicit null ("Unassigned" in the admin form) removes the driver.
+        if payload.driver_id is None:
+            booking.driver_id = None
+        else:
+            drv = await db.scalar(select(Driver).where(Driver.id == payload.driver_id))
+            if not drv:
+                raise HTTPException(status_code=404, detail="Selected driver not found.")
+            booking.driver_id = drv.id
 
     old_status = booking.status
     if payload.status and payload.status != old_status:
@@ -310,18 +314,18 @@ async def admin_update_booking_details(
         raise HTTPException(status_code=400, detail="Assign a chauffeur before marking status as assigned.")
 
     data = payload.model_dump(exclude_unset=True, exclude={"note", "vehicle_id", "driver_id"})
+    # An explicit null for a required column (status, passengers, ...) would fail in the database with a 500.
+    data = {k: v for k, v in data.items() if v is not None or Booking.__table__.c[k].nullable}
+    if target_status != old_status and target_status == "cancelled" and not booking.cancellation_reason:
+        booking.cancellation_reason = payload.note or "Cancelled by KGR Travels."
+    elif target_status != old_status and target_status == "rejected" and not booking.rejection_reason:
+        booking.rejection_reason = payload.note or "Cab not available for the requested time."
     if "customer_email" in data and data["customer_email"] is not None:
         data["customer_email"] = str(data["customer_email"]).lower()
     for field_name, val in data.items():
         setattr(booking, field_name, val)
 
-    if booking.driver_id:
-        assigned_drv = await db.scalar(select(Driver).where(Driver.id == booking.driver_id))
-        if assigned_drv:
-            if target_status in {"assigned", "in_progress"}:
-                assigned_drv.status = "on_trip"
-            elif target_status in {"completed", "cancelled", "rejected"}:
-                assigned_drv.status = "available"
+    await refresh_driver_status(db, previous_driver_id, booking.driver_id)
 
     target_veh = await db.scalar(select(Vehicle).where(Vehicle.id == booking.vehicle_id))
     if target_veh and booking.passengers > target_veh.passenger_capacity:
@@ -367,8 +371,10 @@ async def admin_update_booking_details(
         select(Booking)
         .options(selectinload(Booking.vehicle), selectinload(Booking.driver), selectinload(Booking.status_history))
         .where(Booking.id == booking.id)
+        # The session keeps objects after commit; without this the old driver/vehicle would be reused.
+        .execution_options(populate_existing=True)
     )
-    if updated and ((payload.status and payload.status != old_status) or payload.driver_id is not None):
+    if updated and ((payload.status and payload.status != old_status) or booking.driver_id != previous_driver_id):
         await send_booking_status_whatsapp(
             customer_phone=updated.customer_phone,
             customer_name=updated.customer_name,
@@ -479,7 +485,7 @@ async def admin_create_vehicle(
 ) -> VehicleOut:
     exists = await db.scalar(select(Vehicle).where(Vehicle.slug == payload.slug))
     if exists:
-        raise HTTPException(status_code=409, detail="Vehicle slug already exists.")
+        raise HTTPException(status_code=409, detail="A car with this name already exists. Use a different name or edit the existing car.")
     v = Vehicle(**payload.model_dump())
     db.add(v)
     await db.flush()
@@ -505,7 +511,7 @@ async def admin_update_vehicle(
         raise HTTPException(status_code=404, detail="Vehicle not found.")
     dup = await db.scalar(select(Vehicle).where(Vehicle.slug == payload.slug, Vehicle.id != vehicle_id))
     if dup:
-        raise HTTPException(status_code=409, detail="Vehicle slug already exists.")
+        raise HTTPException(status_code=409, detail="A car with this name already exists. Use a different name or edit the existing car.")
     for k, val in payload.model_dump().items():
         setattr(v, k, val)
     await log_audit(
@@ -607,6 +613,15 @@ async def admin_delete_driver(
     d = await db.scalar(select(Driver).where(Driver.id == driver_id))
     if not d:
         raise HTTPException(status_code=404, detail="Chauffeur not found.")
+    active = await db.scalar(
+        select(func.count(Booking.id)).where(Booking.driver_id == driver_id, Booking.status.in_(ACTIVE_TRIP_STATUSES))
+    )
+    if active:
+        # Deleting would silently leave an assigned booking with no driver (driver_id is SET NULL).
+        raise HTTPException(
+            status_code=409,
+            detail=f"{d.full_name} is assigned to {active} active booking(s). Reassign or finish them first.",
+        )
     await db.delete(d)
     await log_audit(
         db, action="DRIVER_DELETED", resource_type="driver", resource_id=str(driver_id),
@@ -634,7 +649,7 @@ async def admin_create_destination(
 ) -> DestinationOut:
     exists = await db.scalar(select(Destination).where(Destination.slug == payload.slug))
     if exists:
-        raise HTTPException(status_code=409, detail="Destination slug already exists.")
+        raise HTTPException(status_code=409, detail="A route with this name already exists. Use a different name or edit the existing route.")
     dest = Destination(**payload.model_dump())
     db.add(dest)
     await db.flush()
@@ -660,7 +675,7 @@ async def admin_update_destination(
         raise HTTPException(status_code=404, detail="Destination not found.")
     dup = await db.scalar(select(Destination).where(Destination.slug == payload.slug, Destination.id != destination_id))
     if dup:
-        raise HTTPException(status_code=409, detail="Destination slug already exists.")
+        raise HTTPException(status_code=409, detail="A route with this name already exists. Use a different name or edit the existing route.")
     for k, val in payload.model_dump().items():
         setattr(dest, k, val)
     await log_audit(

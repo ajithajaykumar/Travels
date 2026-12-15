@@ -32,9 +32,9 @@ from app.core.security import (
     generate_totp_secret,
     hash_password,
     hash_token,
-    is_secure_request,
     needs_rehash,
     set_auth_cookies,
+    verify_csrf_token,
     verify_password,
     verify_totp_code,
 )
@@ -79,7 +79,9 @@ async def _generate_unique_refresh_token(db: AsyncSession) -> str:
 @router.get("/csrf")
 async def get_csrf_token(request: Request, response: Response) -> dict[str, str]:
     existing = request.cookies.get(CSRF_COOKIE_NAME)
-    token = existing if existing and "." in existing else generate_csrf_token()
+    # Reuse the cookie only if it is still signed with the current key; otherwise
+    # (old secret, tampered value) issue a new one so the visitor is not stuck on 403s.
+    token = existing if existing and verify_csrf_token(existing, existing) else generate_csrf_token()
     response.set_cookie(
         key=CSRF_COOKIE_NAME,
         value=token,
@@ -295,6 +297,10 @@ async def login(
         await db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password.")
 
+    if user.locked_until and user.locked_until <= now:
+        # The lock has run out: start counting again, so one more typo does not re-lock at once.
+        user.failed_login_attempts = 0
+        user.locked_until = None
     if user.locked_until and user.locked_until > now:
         await log_audit(
             db,
@@ -424,6 +430,10 @@ async def verify_admin_mfa(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
 
     now = datetime.now(timezone.utc)
+    if user.locked_until and user.locked_until <= now:
+        # The lock has run out: start counting again, so one more typo does not re-lock at once.
+        user.failed_login_attempts = 0
+        user.locked_until = None
     if user.locked_until and user.locked_until > now:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Account temporarily locked due to repeated failed attempts.")
 
@@ -495,6 +505,10 @@ async def verify_admin_mfa_recovery(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized.")
 
     now = datetime.now(timezone.utc)
+    if user.locked_until and user.locked_until <= now:
+        # The lock has run out: start counting again, so one more typo does not re-lock at once.
+        user.failed_login_attempts = 0
+        user.locked_until = None
     if user.locked_until and user.locked_until > now:
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Account temporarily locked due to repeated failed attempts.")
 
@@ -682,6 +696,10 @@ async def admin_reauthenticate(
     await rate_limiter.check(f"reauth:user:{admin.id}", limit=5, window_seconds=300)
 
     now = datetime.now(timezone.utc)
+    if admin.locked_until and admin.locked_until <= now:
+        # The lock has run out: start counting again, so one more typo does not re-lock at once.
+        admin.failed_login_attempts = 0
+        admin.locked_until = None
     if admin.locked_until and admin.locked_until > now:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

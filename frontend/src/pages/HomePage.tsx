@@ -55,7 +55,7 @@ const oldBookingIntros = [
 ];
 
 export function HomePage() {
-  const { data, loading } = useSiteData();
+  const { data, loading, error: siteDataError, reload: reloadSiteData } = useSiteData();
   const location = useLocation();
 
   const [bookingPrefill, setBookingPrefill] = useState<BookingPrefill | null>(null);
@@ -126,6 +126,15 @@ export function HomePage() {
           </ul>
         </div>
       </section>
+
+      {siteDataError && !data && (
+        <div role="alert" className="mx-auto my-4 flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <span>We could not load the cars and routes. Check your connection and try again.</span>
+          <button type="button" onClick={() => reloadSiteData()} className="min-h-11 rounded-lg bg-amber-700 px-4 font-semibold text-white hover:bg-amber-800">
+            Try again
+          </button>
+        </div>
+      )}
 
       <BookingSection
         vehicles={vehicles}

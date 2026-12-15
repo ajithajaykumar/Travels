@@ -41,7 +41,7 @@ async def get_public_bootstrap(db: AsyncSession = Depends(get_db)) -> dict[str, 
         "pricing_rules": [PricingRuleOut.model_validate(p) for p in pricing_rules],
         "contact": settings_map.get("contact_info", {}),
         "content": settings_map.get("homepage_content", {}),
-        "currency": sys_vals.get("currency", "USD"),
+        "currency": sys_vals.get("currency", "INR"),
         "cancellation_window_hours": sys_vals.get("default_cancellation_hours", 12),
         "booking_reference_email_available": bool(get_settings().SMTP_HOST.strip()),
     }

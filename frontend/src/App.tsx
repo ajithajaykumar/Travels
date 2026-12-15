@@ -1,8 +1,8 @@
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion';
-import React, { Suspense, lazy } from 'react';
+import React, { Suspense, lazy, useEffect, useRef } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Navbar } from './components/Navbar';
-import { SmoothScroll } from './components/SmoothScroll';
+import { SmoothScroll, scrollToTop } from './components/SmoothScroll';
 import { AuthProvider } from './context/AuthContext';
 import { SiteDataProvider } from './context/SiteDataContext';
 import { HomePage } from './pages/HomePage';
@@ -12,6 +12,13 @@ const BookingHistoryPage = lazy(() => import('./pages/BookingHistoryPage'));
 const AdminRoutes = lazy(() => import('./AdminApp').then((m) => ({ default: m.AdminRoutes })));
 
 function PageTransition({ children }: { children: React.ReactNode }) {
+  // Each page starts at the top (links in the footer and cross-page links kept the old scroll position),
+  // unless it was opened at a section (/#fleet). Read the hash at first render: the page's own effects
+  // run first and may already have scrolled to the section and cleared the hash.
+  const openedAtSection = useRef(Boolean(useLocation().hash));
+  useEffect(() => {
+    if (!openedAtSection.current) scrollToTop('auto');
+  }, []);
   return (
     <motion.div
       initial={{ opacity: 0 }}

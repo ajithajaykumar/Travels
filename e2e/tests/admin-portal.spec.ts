@@ -9,7 +9,7 @@ import {
 
 function runBackendPy(script: string, args: string[] = []): string {
   const backendDir = path.resolve(__dirname, '../../backend');
-  const pythonBin = path.join(backendDir, '.venv/bin/python');
+  const pythonBin = path.join(backendDir, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
   return execFileSync(pythonBin, ['-c', script, ...args], {
     cwd: backendDir,
     encoding: 'utf-8',

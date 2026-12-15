@@ -4,6 +4,7 @@ from pathlib import Path
 
 from fastapi import HTTPException, UploadFile, status
 from PIL import Image, ImageOps, UnidentifiedImageError
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 
@@ -74,6 +75,12 @@ async def save_validated_image(upload: UploadFile) -> str:
             detail="File content does not match a valid JPG or PNG header.",
         )
 
+    # Decoding and re-encoding a large photo takes about a second of CPU: keep it off the event loop.
+    return await run_in_threadpool(_decode_clean_and_save, raw, expected_format)
+
+
+def _decode_clean_and_save(raw: bytes, expected_format: str) -> str:
+    """Decode, re-encode without metadata, and save. CPU-heavy: runs in a worker thread."""
     try:
         probe = Image.open(io.BytesIO(raw))
         probe.verify()
@@ -95,8 +102,7 @@ async def save_validated_image(upload: UploadFile) -> str:
 
     if expected_format == "JPEG":
         rgb = oriented.convert("RGB")
-        sanitized = Image.new("RGB", rgb.size)
-        sanitized.putdata(list(rgb.getdata()))
+        sanitized = Image.frombytes("RGB", rgb.size, rgb.tobytes())
         safe_name = f"{uuid.uuid4().hex}.jpg"
         dest = (upload_root / safe_name).resolve()
         if dest.parent != upload_root:
@@ -105,8 +111,7 @@ async def save_validated_image(upload: UploadFile) -> str:
     else:
         target_mode = "RGBA" if "A" in oriented.getbands() else "RGB"
         converted = oriented.convert(target_mode)
-        sanitized = Image.new(target_mode, converted.size)
-        sanitized.putdata(list(converted.getdata()))
+        sanitized = Image.frombytes(target_mode, converted.size, converted.tobytes())
         safe_name = f"{uuid.uuid4().hex}.png"
         dest = (upload_root / safe_name).resolve()
         if dest.parent != upload_root:

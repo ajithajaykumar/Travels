@@ -124,6 +124,7 @@
   align-items: center;
   gap: 8px;
   white-space: nowrap;
+  min-height: 44px; /* comfortable tap target on phones */
 }
 
 .home-nav-phone svg,

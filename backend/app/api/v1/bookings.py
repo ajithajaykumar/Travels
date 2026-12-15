@@ -1,7 +1,6 @@
 import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
@@ -43,6 +42,7 @@ from app.schemas.booking import (
 )
 from app.services.audit import log_audit, notify
 from app.services.email import send_email
+from app.services.fleet import refresh_driver_status
 from app.services.messaging import normalize_phone_digits, send_booking_lookup_otp, send_booking_reference_to_mobile
 from app.services.pricing import compute_authoritative_quote
 
@@ -64,7 +64,7 @@ async def preview_quote(
     if not vehicle:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected vehicle is not available.")
 
-    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type))
+    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type, PricingRule.is_active.is_(True)))
     dest = None
     if payload.destination_id:
         dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id))
@@ -148,7 +148,7 @@ async def _save_booking(
             detail=f"Selected vehicle accommodates at most {vehicle.passenger_capacity} passengers.",
         )
 
-    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type))
+    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == payload.trip_type, PricingRule.is_active.is_(True)))
     dest = None
     if payload.destination_id:
         dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
@@ -520,8 +520,13 @@ async def cancel_my_booking(
         )
 
     # Enforce cancellation policy window for already-confirmed/assigned bookings (India time)
-    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == booking.trip_type))
-    window_hours = rule.cancellation_window_hours if rule else 12
+    rule = await db.scalar(select(PricingRule).where(PricingRule.trip_type == booking.trip_type, PricingRule.is_active.is_(True)))
+    if rule:
+        window_hours = rule.cancellation_window_hours
+    else:
+        # No active rule for this trip type: use Settings → "Default Cancellation Window".
+        sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))
+        window_hours = int((sys_setting.value if sys_setting else {}).get("default_cancellation_hours", 12))
     india_tz = timezone(timedelta(hours=5, minutes=30))
     pickup_dt = datetime.combine(booking.travel_date, booking.pickup_time, tzinfo=india_tz)
     if booking.status in {"confirmed", "assigned"} and (pickup_dt - datetime.now(india_tz)) < timedelta(hours=window_hours):
@@ -533,13 +538,14 @@ async def cancel_my_booking(
     prev_status = booking.status
     booking.status = "cancelled"
     booking.cancellation_reason = payload.reason
+    await refresh_driver_status(db, booking.driver_id)
     db.add(
         BookingStatusHistory(
             booking_id=booking.id,
             from_status=prev_status,
             to_status="cancelled",
             changed_by_id=current_user.id,
-            note=f"Cancelled by client: {payload.reason}",
+            note=f"Cancelled by client: {payload.reason}"[:300],
         )
     )
     await notify(

@@ -13,18 +13,34 @@ function readCookie(name: string): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
-export async function ensureCsrfToken(): Promise<string> {
-  const fromCookie = readCookie('aurelia_csrf');
-  if (fromCookie) {
-    cachedCsrfToken = fromCookie;
-    return fromCookie;
+/** Get the anti-forgery token. `fresh` asks the server for a new one (it replaces an invalid cookie). */
+export async function ensureCsrfToken(fresh = false): Promise<string> {
+  if (!fresh) {
+    const fromCookie = readCookie('aurelia_csrf');
+    if (fromCookie) {
+      cachedCsrfToken = fromCookie;
+      return fromCookie;
+    }
+    if (cachedCsrfToken) return cachedCsrfToken;
   }
-  if (cachedCsrfToken) return cachedCsrfToken;
   const res = await fetch(`${API_BASE}/auth/csrf`, { credentials: 'include' });
-  const data = await res.json();
+  const data = res.ok && (res.headers.get('content-type') || '').includes('application/json') ? await res.json() : null;
+  if (!data?.csrf_token) {
+    throw new ApiError(res.status, friendlyStatusMessage(res.status));
+  }
   cachedCsrfToken = data.csrf_token;
   return data.csrf_token;
 }
+
+/** Message for a failed response that carried no JSON (for example an nginx 429 or 502 page). */
+function friendlyStatusMessage(status: number): string {
+  if (status === 429) return 'Too many requests. Please wait a minute and try again.';
+  if (status >= 500) return 'The server is busy right now. Please try again in a moment.';
+  return 'Request failed. Please try again.';
+}
+
+// Paths where a 401 means "wrong password or code", not "session expired": never refresh and repeat them.
+const NO_REFRESH_PATHS = ['/auth/login', '/auth/refresh', '/auth/mfa-verify', '/auth/admin-reauth'];
 
 export class ApiError extends Error {
   status: number;
@@ -39,16 +55,24 @@ export class ApiError extends Error {
   }
 }
 
+/** A short message for the visitor: the first field problem, else the server's detail, else the fallback. */
+export function apiErrorMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof ApiError)) return fallback;
+  const first = err.errors?.[0]?.message?.replace(/^Value error, /, '');
+  return first || err.detail || fallback;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: RequestInit = {},
-  retryOnAuth = true
+  retryOnAuth = true,
+  csrfRetried = false
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const headers = new Headers(options.headers || {});
 
   if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-    const csrf = await ensureCsrfToken();
+    const csrf = await ensureCsrfToken(csrfRetried);
     headers.set('X-CSRF-Token', csrf);
   }
 
@@ -63,13 +87,7 @@ export async function apiRequest<T>(
     credentials: 'include',
   });
 
-  if (
-    res.status === 401 &&
-    retryOnAuth &&
-    !path.startsWith('/auth/login') &&
-    !path.startsWith('/auth/refresh') &&
-    !path.startsWith('/auth/mfa-verify')
-  ) {
+  if (res.status === 401 && retryOnAuth && !NO_REFRESH_PATHS.some((p) => path.startsWith(p))) {
     if (!refreshInFlight) {
       refreshInFlight = (async () => {
         try {
@@ -104,10 +122,16 @@ export async function apiRequest<T>(
   const contentType = res.headers.get('content-type') || '';
   const data = contentType.includes('application/json') ? await res.json() : null;
 
+  // A stale token (old cookie, or the server's key changed): get a fresh one and try once more.
+  if (res.status === 403 && data?.detail === 'CSRF validation failed.' && !csrfRetried) {
+    cachedCsrfToken = null;
+    return apiRequest<T>(path, options, retryOnAuth, true);
+  }
+
   if (!res.ok) {
     throw new ApiError(
       res.status,
-      data?.detail || 'Request failed.',
+      data?.detail || friendlyStatusMessage(res.status),
       data?.errors
     );
   }

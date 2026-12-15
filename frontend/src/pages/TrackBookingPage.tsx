@@ -1,12 +1,12 @@
 import { motion } from 'framer-motion';
 import { Phone, Search } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { Link, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router-dom';
 import { BookingReferenceCard } from '../components/BookingReferenceCard';
 import { Footer } from '../components/Footer';
 import { StatusBadge } from '../components/StatusBadge';
 import { useSiteData } from '../context/SiteDataContext';
-import { ApiError, apiRequest } from '../lib/api';
+import { apiErrorMessage, apiRequest } from '../lib/api';
 import { rememberBooking } from '../lib/bookingHistory';
 import { formatMoney, getBookingPhone } from '../lib/format';
 import type { Booking, BookingStatus } from '../types';
@@ -24,9 +24,12 @@ export default function TrackBookingPage() {
   const { data } = useSiteData();
   const phone = getBookingPhone(data?.contact?.phone);
   const [params] = useSearchParams();
+  // The mobile number comes in router state, not the URL, so it stays out of browser history and logs.
+  const statePhone = (useLocation().state as { phone?: string } | null)?.phone || '';
+  const initialPhone = statePhone || params.get('phone') || '';
   const [refCode, setRefCode] = useState(params.get('ref') || '');
-  const [mobile, setMobile] = useState(params.get('phone') || '');
-  const [findPhone, setFindPhone] = useState(params.get('phone') || '');
+  const [mobile, setMobile] = useState(initialPhone);
+  const [findPhone, setFindPhone] = useState(initialPhone);
   const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [otpNotice, setOtpNotice] = useState<string | null>(null);
@@ -50,7 +53,7 @@ export default function TrackBookingPage() {
       setBooking(res);
     } catch (err) {
       setBooking(null);
-      setError(err instanceof ApiError ? err.detail : 'Booking not found.');
+      setError(apiErrorMessage(err, 'Booking not found.'));
     } finally {
       setLoading(false);
     }
@@ -58,9 +61,9 @@ export default function TrackBookingPage() {
 
   useEffect(() => {
     const r = params.get('ref');
-    const p = params.get('phone');
+    const p = statePhone || params.get('phone');
     if (r && p && !recoveryMode) performLookup(r, p);
-  }, [params, recoveryMode]);
+  }, [params, recoveryMode, statePhone]);
 
   const handleRequestPhoneOtp = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +83,7 @@ export default function TrackBookingPage() {
       setOtpCode('');
       setOtpNotice(res.message);
     } catch (err) {
-      setFindPhoneError(err instanceof ApiError ? err.detail : 'Unable to send verification OTP.');
+      setFindPhoneError(apiErrorMessage(err, 'Unable to send verification OTP.'));
     } finally {
       setFindingByPhone(false);
     }
@@ -111,7 +114,7 @@ export default function TrackBookingPage() {
         setMobile(findPhone.trim());
       }
     } catch (err) {
-      setFindPhoneError(err instanceof ApiError ? err.detail : 'Invalid or expired verification code.');
+      setFindPhoneError(apiErrorMessage(err, 'Invalid or expired verification code.'));
     } finally {
       setFindingByPhone(false);
     }
@@ -130,7 +133,7 @@ export default function TrackBookingPage() {
         <div>
           <span className="text-xs font-semibold uppercase tracking-wider text-blue-700">Booking Status</span>
           <h1 className="mt-1 text-3xl sm:text-4xl font-bold text-slate-900">Track Your Cab Booking</h1>
-          <Link to="/booking-history" className="mt-2 inline-block text-sm font-semibold text-blue-800 hover:underline">Booking history</Link>
+          <Link to="/booking-history" className="mt-2 inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 hover:underline">Booking history</Link>
         </div>
 
         <form onSubmit={otpChallengeId ? handleVerifyPhoneOtp : handleRequestPhoneOtp} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-card space-y-4">
@@ -203,7 +206,7 @@ export default function TrackBookingPage() {
             </div>
           )}
 
-          {findPhoneError && <p className="text-sm text-rose-600">{findPhoneError}</p>}
+          {findPhoneError && <p role="alert" className="text-sm text-rose-700">{findPhoneError}</p>}
 
           {phoneMatches.length > 0 && (
             <div className="space-y-2.5 border-t border-slate-200 pt-4">
@@ -268,7 +271,7 @@ export default function TrackBookingPage() {
             </div>
           </div>
 
-          {error && <p className="text-sm text-rose-600">{error}</p>}
+          {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
 
           <div className="flex flex-wrap items-center gap-4">
             <button
@@ -279,7 +282,7 @@ export default function TrackBookingPage() {
               <Search className="h-4 w-4" />
               {loading ? 'Checking...' : 'Check Status'}
             </button>
-            <Link to="/booking-history" className="text-sm font-semibold text-blue-800 hover:underline">Forgot your reference?</Link>
+            <Link to="/booking-history" className="inline-flex min-h-11 items-center text-sm font-semibold text-blue-800 hover:underline">Forgot your reference?</Link>
           </div>
         </form>
 
