@@ -33,6 +33,7 @@ import {
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { StatusBadge } from '../components/StatusBadge';
+import { ChangePasswordCard } from '../components/admin/ChangePasswordCard';
 import { ReauthModal } from '../components/admin/ReauthModal';
 import { useAuth } from '../context/AuthContext';
 import { useSiteData } from '../context/SiteDataContext';
@@ -120,7 +121,7 @@ const NAV_GROUPS: NavGroup[] = [
     title: 'System',
     items: [
       { id: 'admins', label: 'Admin Accounts', subtitle: 'Manage staff & roles', icon: ShieldAlert },
-      { id: 'settings', label: 'Settings', subtitle: 'Currency & cancellation policy', icon: Settings },
+      { id: 'settings', label: 'Settings', subtitle: 'Currency, cancellation & your password', icon: Settings },
     ],
   },
 ];
@@ -2265,6 +2266,7 @@ export default function AdminDashboard() {
                         body: JSON.stringify(newAdmin),
                       });
                       setMsg('Admin created.');
+                      setNewAdmin({ email: '', full_name: '', password: '', role: 'admin' });
                       loadModule('admins');
                     } catch (ex) {
                       handleApiError(ex, createAdmin);
@@ -2366,6 +2368,15 @@ export default function AdminDashboard() {
                 Save Settings
               </button>
             </form>
+          )}
+
+          {active === 'settings' && (
+            <ChangePasswordCard
+              onChanged={async () => {
+                await logout();
+                navigate('/admin/login', { replace: true });
+              }}
+            />
           )}
         </main>
       </div>

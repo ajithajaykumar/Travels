@@ -401,7 +401,8 @@ export function HomePage() {
         </div>
       </section>
 
-      {/* 5. Customer Reviews */}
+      {/* 5. Customer Reviews (hidden until at least one review is published) */}
+      {reviews.length > 0 && (
       <section className="home-section-ice py-16 sm:py-20 safe-px">
         <div className="mx-auto max-w-7xl">
           <div className="mb-10">
@@ -438,6 +439,7 @@ export function HomePage() {
           </div>
         </div>
       </section>
+      )}
 
       <Footer />
 

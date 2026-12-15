@@ -6,6 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_customer
+from app.core.rate_limit import rate_limiter
 from app.core.security import hash_password, verify_password
 from app.db.session import get_db
 from app.models import Booking, Notification, Review, User, UserSession
@@ -47,8 +48,14 @@ async def change_password(
     current_user: User = Depends(require_customer),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
+    # Limit guesses of the current password from a stolen or unattended session.
+    await rate_limiter.check(f"change-password:user:{current_user.id}", limit=5, window_seconds=300)
+    # 400, not 401: the session is valid, only the typed password is wrong (401 would make the
+    # browser client try a session refresh and the admin UI treat it as a sign-out).
     if not verify_password(payload.current_password, current_user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is incorrect.")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New password must be different from the current one.")
 
     current_user.password_hash = hash_password(payload.new_password)
     now = datetime.now(timezone.utc)
