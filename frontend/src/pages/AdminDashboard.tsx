@@ -223,7 +223,6 @@ export default function AdminDashboard() {
     airport_flat_rate: '0',
     per_km_rate: '13',
     ac_surcharge: '0',
-    osrm_per_km_rate: '',
     image_url: '/images/car-maruti-suzuki.webp',
   });
   const [showAddDest, setShowAddDest] = useState(false);
@@ -1384,7 +1383,6 @@ export default function AdminDashboard() {
                         body: JSON.stringify({
                           ...newVehicle,
                           slug: computedSlug,
-                          osrm_per_km_rate: newVehicle.osrm_per_km_rate || null,
                           passenger_capacity: Number(newVehicle.passenger_capacity),
                           luggage_capacity: Number(newVehicle.luggage_capacity),
                           gallery_urls: [newVehicle.image_url],
@@ -1404,7 +1402,6 @@ export default function AdminDashboard() {
                         airport_flat_rate: '0',
                         per_km_rate: '13',
                         ac_surcharge: '0',
-                        osrm_per_km_rate: '',
                         image_url: '/images/car-maruti-suzuki.webp',
                       });
                       loadModule('vehicles');
@@ -1448,12 +1445,6 @@ export default function AdminDashboard() {
                       AC surcharge (₹ per booking)
                       <input type="number" min={0} max={100000} step="0.01" required
                         value={newVehicle.ac_surcharge} onChange={(e) => setNewVehicle({ ...newVehicle, ac_surcharge: e.target.value })}
-                        className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
-                    </label>
-                    <label className="block text-[11px] font-semibold text-slate-600">
-                      OSRM rate (₹ per km)
-                      <input type="number" min={0} max={1000} step="0.01" placeholder="Use standard rate"
-                        value={newVehicle.osrm_per_km_rate} onChange={(e) => setNewVehicle({ ...newVehicle, osrm_per_km_rate: e.target.value })}
                         className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
                     </label>
                     <div className="sm:col-span-2">
@@ -1530,10 +1521,6 @@ export default function AdminDashboard() {
                             <span className="block text-[10px] text-slate-500">AC surcharge</span>
                             <span className="font-bold text-slate-900">₹{v.ac_surcharge ?? '0'} per booking</span>
                           </div>
-                          <div>
-                            <span className="block text-[10px] text-slate-500">OSRM rate</span>
-                            <span className="font-bold text-slate-900">{v.osrm_per_km_rate != null ? `₹${v.osrm_per_km_rate}/km` : 'Standard rate'}</span>
-                          </div>
                         </div>
 
                         {isEditing ? (
@@ -1555,7 +1542,6 @@ export default function AdminDashboard() {
                                     airport_flat_rate: v.airport_flat_rate,
                                     per_km_rate: String(vehicleEditForm.per_km_rate),
                                     ac_surcharge: String(vehicleEditForm.ac_surcharge),
-                                    osrm_per_km_rate: vehicleEditForm.osrm_per_km_rate || null,
                                     is_available: v.is_available,
                                     featured: v.featured,
                                     image_url: v.image_url,
@@ -1600,13 +1586,6 @@ export default function AdminDashboard() {
                                 value={String(vehicleEditForm.ac_surcharge ?? '0')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, ac_surcharge: e.target.value })}
                                 className="mt-0.5 h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </label>
-                            <label className="text-[10px] font-semibold text-slate-500">
-                              OSRM rate (₹ per km)
-                              <input type="number" min={0} max={1000} step="0.01" placeholder="Use standard rate"
-                                value={String(vehicleEditForm.osrm_per_km_rate ?? '')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, osrm_per_km_rate: e.target.value })}
-                                className="mt-0.5 h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
-                            </label>
-                            <p className="col-span-2 text-[11px] text-slate-600">Leave the OSRM rate blank to use the standard rate per km.</p>
                             <div className="col-span-2 flex items-center justify-between pt-1">
                               <button
                                 type="button"
@@ -1651,7 +1630,6 @@ export default function AdminDashboard() {
                                   daily_rate: v.daily_rate,
                                   per_km_rate: v.per_km_rate,
                                   ac_surcharge: v.ac_surcharge ?? '0',
-                                  osrm_per_km_rate: v.osrm_per_km_rate ?? '',
                                 });
                               }}
                               className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"

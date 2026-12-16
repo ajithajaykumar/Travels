@@ -512,16 +512,15 @@ async def admin_update_vehicle(
     dup = await db.scalar(select(Vehicle).where(Vehicle.slug == payload.slug, Vehicle.id != vehicle_id))
     if dup:
         raise HTTPException(status_code=409, detail="A car with this name already exists. Use a different name or edit the existing car.")
-    pricing_fields = {"ac_surcharge", "osrm_per_km_rate"}
     price_changes = {}
     for key, value in payload.model_dump().items():
-        if key in pricing_fields:
-            # Older admin clients and availability toggles can omit these fields.
+        if key == "ac_surcharge":
+            # Older admin clients and availability toggles can omit this field.
             if key not in payload.model_fields_set:
                 continue
             previous = getattr(v, key)
             if previous != value:
-                price_changes[key] = {"from": str(previous) if previous is not None else None, "to": str(value) if value is not None else None}
+                price_changes[key] = {"from": str(previous), "to": str(value)}
         setattr(v, key, value)
     await log_audit(
         db, action="VEHICLE_UPDATED", resource_type="vehicle", resource_id=str(v.id),

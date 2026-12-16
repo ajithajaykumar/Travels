@@ -69,9 +69,6 @@ class Settings(BaseSettings):
     WHATSAPP_BRIDGE_SECRET: str = ""
     FAST2SMS_API_KEY: str = ""
 
-    OSRM_BASE_URL: str = ""
-    OSRM_PROFILE: str = "driving"
-    OSRM_ALLOW_GPS: bool = False
     DEMO_BOOKING_PHONE_LOOKUP: bool = False
 
     FRONTEND_URL: str = "http://localhost:5173"

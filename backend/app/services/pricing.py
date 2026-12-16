@@ -24,7 +24,6 @@ def compute_authoritative_quote(
     pickup_time: time,
     pricing_rule: Optional[PricingRule],
     destination: Optional[Destination],
-    route_distance_km: Decimal | None = None,
     cabin_preference: str | None = None,
 ) -> Decimal:
     """Compute booking price exclusively from server-side database rates."""
@@ -46,13 +45,8 @@ def compute_authoritative_quote(
         else:
             base = vehicle.hourly_rate * Decimal(min_hours)
     else:  # outstation
-        rate_per_km = vehicle.per_km_rate
-        if route_distance_km is not None and vehicle.osrm_per_km_rate is not None:
-            rate_per_km = vehicle.osrm_per_km_rate
-        if route_distance_km is None and destination is not None:
-            route_distance_km = Decimal(destination.distance_km)
-        if route_distance_km is not None:
-            distance_charge = route_distance_km * rate_per_km
+        if destination is not None:
+            distance_charge = Decimal(destination.distance_km) * vehicle.per_km_rate
             base = max(distance_charge, vehicle.daily_rate * Decimal(days))
         else:
             base = vehicle.daily_rate * Decimal(days)

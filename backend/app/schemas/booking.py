@@ -22,17 +22,20 @@ BookingStatus = Literal[
 ]
 
 
-class RouteCoordinates(StrictSchema):
-    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
-    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+class BookingLocationInput(StrictSchema):
+    @model_validator(mode="before")
+    @classmethod
+    def discard_old_location_fields(cls, data: Any) -> Any:
+        # Accept requests from booking pages already open when the map was removed.
+        if isinstance(data, dict):
+            return {
+                name: value for name, value in data.items()
+                if name not in {"pickup_coordinates", "destination_coordinates", "route_estimate_token"}
+            }
+        return data
 
 
-class BookingRouteInput(StrictSchema):
-    pickup_coordinates: RouteCoordinates | None = None
-    destination_coordinates: RouteCoordinates | None = None
-
-
-class QuotePreviewRequest(BookingRouteInput):
+class QuotePreviewRequest(BookingLocationInput):
     trip_type: TripType
     vehicle_id: UUID
     destination_id: Optional[UUID] = None
@@ -50,7 +53,7 @@ class QuotePreviewRequest(BookingRouteInput):
         return self
 
 
-class BookingCreateRequest(BookingRouteInput):
+class BookingCreateRequest(BookingLocationInput):
     trip_type: TripType
     pickup_location: str = Field(min_length=3, max_length=255)
     destination: str = Field(min_length=2, max_length=255)
@@ -85,7 +88,6 @@ class BookingCreateRequest(BookingRouteInput):
 class CabRequestCreate(BookingCreateRequest):
     request_id: UUID4
     local_hours: int | None = Field(default=None, ge=1, le=24)
-    route_estimate_token: str | None = Field(default=None, max_length=1024)
 
     @model_validator(mode="after")
     def validate_cab_request(self) -> "CabRequestCreate":
@@ -104,18 +106,10 @@ class CabRequestReceipt(BaseModel):
     mobile_dispatch_status: str = "not_configured"
 
 
-class RouteEstimate(BaseModel):
-    distance_km: float = Field(gt=0, le=20000, allow_inf_nan=False)
-    duration_minutes: int = Field(gt=0)
-    coordinates: list[tuple[float, float]] = Field(min_length=2, max_length=5000)
-
-
 class QuotePreviewOut(BaseModel):
     quoted_price: Decimal | None
     currency: str
     ac_surcharge: Decimal = Decimal("0")
-    route: RouteEstimate | None = None
-    route_estimate_token: str | None = None
     standard_route: bool = False
 
 
@@ -187,7 +181,6 @@ class VehicleOut(BaseModel):
     airport_flat_rate: Decimal
     per_km_rate: Decimal
     ac_surcharge: Decimal
-    osrm_per_km_rate: Decimal | None
     is_available: bool
     featured: bool
     image_url: str

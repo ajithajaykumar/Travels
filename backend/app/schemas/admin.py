@@ -78,13 +78,19 @@ class VehicleUpsertRequest(StrictSchema):
     airport_flat_rate: Decimal = Field(ge=0, le=100000)
     per_km_rate: Decimal = Field(ge=0, le=1000)
     ac_surcharge: Decimal = Field(default=Decimal("0"), ge=0, le=100000, decimal_places=2)
-    osrm_per_km_rate: Decimal | None = Field(default=None, ge=0, le=1000, decimal_places=2)
     is_available: bool = True
     featured: bool = False
     image_url: str = Field(min_length=1, max_length=500)
     gallery_urls: list[str] = Field(default_factory=list, max_length=10)
     specs: dict[str, Any] = Field(default_factory=dict)
     sort_order: int = Field(default=0, ge=0, le=9999)
+
+    @model_validator(mode="before")
+    @classmethod
+    def discard_old_route_rate(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "osrm_per_km_rate" in data:
+            return {name: value for name, value in data.items() if name != "osrm_per_km_rate"}
+        return data
 
     @field_validator("image_url")
     @classmethod

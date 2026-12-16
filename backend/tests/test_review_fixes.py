@@ -26,7 +26,6 @@ from app.models import (
     Vehicle,
 )
 from app.schemas.admin import DestinationUpsertRequest, VehicleUpsertRequest
-from app.schemas.booking import RouteEstimate
 from app.services.pricing import compute_authoritative_quote
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -142,13 +141,7 @@ async def test_seeded_car_with_amenity_list_can_be_edited(admin):
         await client.put(f"/api/v1/admin/vehicles/{car['id']}", json={**body, "per_km_rate": original_rate})
 
 
-async def test_admin_vehicle_rates_drive_ac_and_osrm_quotes(admin, monkeypatch):
-    async def route_for_test(payload, destination_slug):
-        if payload.trip_type == "outstation" and payload.pickup_location == "Trichy Junction":
-            return RouteEstimate(distance_km=250, duration_minutes=210, coordinates=[(78.6854, 10.7942), (78.1194, 9.9197)])
-        return None
-
-    monkeypatch.setattr("app.api.v1.bookings.estimate_outstation_route", route_for_test)
+async def test_admin_vehicle_rates_drive_standard_and_ac_quotes(admin):
     client = admin["client"]
     vehicle_data = {
         "name": "Temporary Pricing Test Car",
@@ -166,18 +159,16 @@ async def test_admin_vehicle_rates_drive_ac_and_osrm_quotes(admin, monkeypatch):
     assert created.status_code == 201, created.text
     vehicle = created.json()
     vehicle_path = f"/api/v1/admin/vehicles/{vehicle['id']}"
-    assert Decimal(vehicle["ac_surcharge"]) == 0 and vehicle["osrm_per_km_rate"] is None
+    assert Decimal(vehicle["ac_surcharge"]) == 0
     try:
-        new_rates = {**vehicle_data, "ac_surcharge": "250.25", "osrm_per_km_rate": "18"}
+        new_rates = {**vehicle_data, "ac_surcharge": "250.25"}
         updated = await client.put(vehicle_path, json=new_rates)
         assert updated.status_code == 200, updated.text
-        for field, expected in (("ac_surcharge", "250.25"), ("osrm_per_km_rate", "18")):
-            assert Decimal(updated.json()[field]) == Decimal(expected)
+        assert Decimal(updated.json()["ac_surcharge"]) == Decimal("250.25")
 
-        legacy_edit = await client.put(vehicle_path, json=vehicle_data)
+        legacy_edit = await client.put(vehicle_path, json={**vehicle_data, "osrm_per_km_rate": "19"})
         assert legacy_edit.status_code == 200, legacy_edit.text
         assert Decimal(legacy_edit.json()["ac_surcharge"]) == Decimal("250.25")
-        assert Decimal(legacy_edit.json()["osrm_per_km_rate"]) == Decimal("18")
 
         async with _client() as guest:
             guest.headers["X-CSRF-Token"] = await _csrf(guest)
@@ -204,21 +195,21 @@ async def test_admin_vehicle_rates_drive_ac_and_osrm_quotes(admin, monkeypatch):
 
             non_ac = await quote(cabin_preference="Non-AC")
             ac = await quote(cabin_preference="AC")
-            assert Decimal(non_ac["quoted_price"]) == Decimal("250") * Decimal("18") * multiplier
+            standard_fare = max(Decimal("1000"), Decimal(destination["distance_km"]) * 12) * multiplier
+            assert non_ac["standard_route"] is True
+            assert Decimal(non_ac["quoted_price"]) == standard_fare.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             assert Decimal(ac["quoted_price"]) == Decimal(non_ac["quoted_price"]) + Decimal("250.25")
             assert Decimal(ac["ac_surcharge"]) == Decimal("250.25")
 
-            standard = await quote(pickup_location="Unlisted pickup", cabin_preference="Non-AC")
-            assert standard["standard_route"] is True
-            standard_fare = max(Decimal("1000"), Decimal(destination["distance_km"]) * 12) * multiplier
-            assert Decimal(standard["quoted_price"]) == standard_fare.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            manual = await quote(destination_id=None, destination="An unlisted address")
+            assert manual["quoted_price"] is None
 
             local_quote = await quote(trip_type="local", cabin_preference="AC")
             local_base = await quote(trip_type="local", cabin_preference="Non-AC")
             assert Decimal(local_quote["quoted_price"]) == Decimal(local_base["quoted_price"]) + Decimal("250.25")
 
             receipt = await guest.post("/api/v1/bookings/request", json={
-                **trip, "cabin_preference": "AC", "route_estimate_token": ac["route_estimate_token"],
+                **trip, "cabin_preference": "AC",
                 "passengers": 2, "request_id": str(uuid.uuid4()), "customer_name": "Pricing Test Rider",
                 "customer_email": "vehicle-prices-test@example.com", "customer_phone": "+919876543210",
             })
@@ -230,7 +221,7 @@ async def test_admin_vehicle_rates_drive_ac_and_osrm_quotes(admin, monkeypatch):
 
             legacy_receipt = await guest.post("/api/v1/bookings/request", json={
                 **trip, "requirements": "Cabin: AC | Meet at the main entrance",
-                "route_estimate_token": ac["route_estimate_token"], "passengers": 2, "request_id": str(uuid.uuid4()),
+                "route_estimate_token": None, "passengers": 2, "request_id": str(uuid.uuid4()),
                 "customer_name": "Pricing Test Rider", "customer_email": "vehicle-prices-test@example.com",
                 "customer_phone": "+919876543210",
             })
@@ -240,10 +231,6 @@ async def test_admin_vehicle_rates_drive_ac_and_osrm_quotes(admin, monkeypatch):
                 assert booking.quoted_price == Decimal(ac["quoted_price"])
                 assert booking.requirements == "Cabin: AC | Meet at the main entrance"
 
-            cleared = await client.put(vehicle_path, json={**new_rates, "osrm_per_km_rate": None})
-            assert cleared.status_code == 200 and cleared.json()["osrm_per_km_rate"] is None
-            base = await quote(cabin_preference="Non-AC")
-            assert Decimal(base["quoted_price"]) == Decimal("250") * Decimal("12") * multiplier
     finally:
         async with AsyncSessionLocal() as db:
             vehicle_id = uuid.UUID(vehicle["id"])

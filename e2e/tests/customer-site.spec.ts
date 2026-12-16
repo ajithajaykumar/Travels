@@ -41,7 +41,7 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
 
   test('Destination suggestions list individual places and quote a single stop', async ({ page }) => {
     await page.route('**/api/v1/bookings/quote', (route) => route.fulfill({
-      json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: false, route: null },
+      json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: false },
     }));
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
 
@@ -66,113 +66,12 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     expect(quote.destination_id).toBeUndefined();
   });
 
-  test('Browser GPS supplies route points and the Leaflet preview opens on demand', async ({ page, context }) => {
-    const coordinates = { latitude: 9.9197, longitude: 78.1194 };
-    const destinationLabel = '9.9197, 78.1194';
-    await context.grantPermissions(['geolocation'], { origin: CUSTOMER_URL });
-    await context.setGeolocation(coordinates);
-    await page.route('https://tile.openstreetmap.org/**', (route) => route.fulfill({
-      contentType: 'image/gif',
-      body: Buffer.from('R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64'),
-    }));
-    await page.route('**/api/v1/bookings/quote', (route) => {
-      expect(route.request().postDataJSON().destination_coordinates).toEqual(coordinates);
-      return route.fulfill({ json: {
-        quoted_price: '2310.00', currency: 'INR', standard_route: false,
-        route: { distance_km: 139.6, duration_minutes: 163, coordinates: [[78.69304, 10.83119], [78.1194, 9.9197]] },
-      } });
-    });
-
-    await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
-    await page.getByLabel('Pickup location').fill('Chathiram Bus Stand, Trichy');
-    await page.getByRole('button', { name: 'Use current drop-off location' }).click();
-    await expect(page.getByLabel('Destination')).toHaveValue(destinationLabel);
-    await page.getByLabel('Pickup date').fill(tomorrowIST());
-    const timeInput = page.getByLabel('Pickup time (IST)');
-    await timeInput.fill('10:30');
-    await timeInput.press('Tab');
-    await page.getByRole('button', { name: 'Check Fare' }).click();
-    await page.locator('#reserve').getByRole('combobox', { name: 'Car', exact: true }).selectOption({ index: 1 });
-
-    const routeSummary = '139.6 km driving · About 2 hr 43 min';
-    await expect(page.getByText(routeSummary)).toBeVisible();
-    const map = page.getByRole('region', { name: 'Estimated driving route map' });
-    await expect(map).toHaveCount(0);
-    await page.getByRole('button', { name: 'Show route map' }).click();
-    const summary = page.getByRole('region', { name: 'Journey summary' });
-    await expect(summary.getByText('139.6 km', { exact: true })).toBeVisible();
-    await expect(summary.getByText('2 hr 43 min', { exact: true })).toBeVisible();
-    await expect(summary.getByText('Chathiram Bus Stand, Trichy', { exact: true })).toBeVisible();
-    await expect(summary.getByText(destinationLabel, { exact: true })).toBeVisible();
-    await expect(map).toBeVisible();
-    await expect(map.locator('path[stroke="#1d4ed8"]')).toHaveAttribute('stroke-width', '5.5');
-    await expect(map.locator('.leaflet-tile-loaded').first()).toBeVisible();
-    await expect(map.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();
-
-    const initialHeight = await map.evaluate((element) => element.clientHeight);
-    const viewport = page.viewportSize();
-    expect(initialHeight).toBe((viewport?.width ?? 0) >= 768 ? 320 : 260);
-    const pickupMarker = map.getByRole('button', { name: 'Pickup marker' });
-    const destinationMarker = map.getByRole('button', { name: 'Destination marker' });
-    const markerSeparation = () => map.evaluate((element) => {
-      const pickup = element.querySelector('.route-map-pin-pickup');
-      const destination = element.querySelector('.route-map-pin-destination');
-      if (!pickup || !destination) return 0;
-      const start = pickup.getBoundingClientRect();
-      const finish = destination.getBoundingClientRect();
-      return Math.hypot(start.x - finish.x, start.y - finish.y);
-    });
-    const initialSeparation = await markerSeparation();
-    expect(initialSeparation).toBeGreaterThan(0);
-    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
-    await expect.poll(markerSeparation).toBeGreaterThan(initialSeparation);
-    await page.getByRole('button', { name: 'Zoom out', exact: true }).click();
-    await expect.poll(markerSeparation).toBeCloseTo(initialSeparation, 0);
-    await page.getByRole('button', { name: 'Zoom in', exact: true }).click();
-    await expect.poll(markerSeparation).toBeGreaterThan(initialSeparation);
-    await page.getByRole('button', { name: 'Recenter route' }).click();
-    await expect.poll(markerSeparation).toBeCloseTo(initialSeparation, 0);
-    await pickupMarker.click();
-    await expect(map.locator('.leaflet-popup-content').getByText('Chathiram Bus Stand, Trichy', { exact: true })).toBeVisible();
-    await destinationMarker.click();
-    await expect(map.locator('.leaflet-popup-content').getByText(destinationLabel, { exact: true })).toBeVisible();
-
-    await page.getByRole('button', { name: 'Fullscreen', exact: true }).click();
-    const dialog = page.getByRole('dialog', { name: 'Fullscreen driving route' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByRole('button', { name: 'Exit fullscreen' })).toBeFocused();
-    await expect(dialog.getByRole('region', { name: 'Estimated driving route map' })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Fullscreen', exact: true })).toBeFocused();
-
-    if (viewport && viewport.width >= 1024) {
-      await page.setViewportSize({ width: 820, height: 900 });
-      await expect(map).toBeVisible();
-      await expect.poll(() => map.evaluate((element) => {
-        const bounds = element.getBoundingClientRect();
-        const markers = [...element.querySelectorAll('.route-map-pin')];
-        return markers.length === 2 && markers.every((marker) => {
-          const rect = marker.getBoundingClientRect();
-          return rect.left >= bounds.left && rect.right <= bounds.right && rect.top >= bounds.top && rect.bottom <= bounds.bottom;
-        });
-      })).toBe(true);
-      await page.setViewportSize(viewport);
-    }
-
-    await page.getByRole('button', { name: 'Hide route map' }).click();
-    await expect(map).toHaveCount(0);
-
-    await page.getByRole('button', { name: 'Review trip' }).click();
-    await expect(page.getByText(routeSummary)).toBeVisible();
-  });
-
-  test('Route loading and unavailable states preserve the standard fare and review step', async ({ page }) => {
+  test('The standard fare loads and carries through to trip review', async ({ page }) => {
     let releaseQuote!: () => void;
     const quoteDelay = new Promise<void>((resolve) => { releaseQuote = resolve; });
     await page.route('**/api/v1/bookings/quote', async (route) => {
       await quoteDelay;
-      await route.fulfill({ json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: true, route: null } });
+      await route.fulfill({ json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: true } });
     });
 
     try {
@@ -185,16 +84,16 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
       await timeInput.press('Tab');
       await page.getByRole('button', { name: 'Check Fare' }).click();
       await page.locator('#reserve').getByRole('combobox', { name: 'Car', exact: true }).selectOption({ index: 1 });
-      await expect(page.getByText('Getting the driving route…')).toBeVisible();
+      await expect(page.getByText('Checking estimate…')).toBeVisible();
     } finally {
       releaseQuote();
     }
-    await expect(page.getByText('The route map is unavailable for this trip. You can still request a cab.')).toBeVisible();
     await expect(page.getByText('Estimated fare ₹2,310')).toBeVisible();
     await expect(page.getByText('Based on the standard route.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Show route map' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Review trip' }).click();
     await expect(page.getByRole('heading', { name: 'Request a Cab' })).toBeVisible();
+    await expect(page.getByText('₹2,310', { exact: true })).toBeVisible();
   });
 
   test('TC-C2: Guest booking shows success popup only (no details), and tracking requires matching reference + mobile', async ({ page }) => {

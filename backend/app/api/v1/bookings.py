@@ -48,7 +48,6 @@ from app.services.email import send_email
 from app.services.fleet import refresh_driver_status
 from app.services.messaging import normalize_phone_digits, send_booking_lookup_otp, send_booking_reference_to_mobile
 from app.services.pricing import compute_authoritative_quote, get_ac_surcharge
-from app.services.routing import estimate_outstation_route, issue_route_estimate_token, quoted_route_distance
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
@@ -73,11 +72,10 @@ async def preview_quote(
     if payload.destination_id:
         dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
 
-    route = await estimate_outstation_route(payload, dest.slug if dest else None)
     one_way = payload.trip_type == "outstation" and payload.return_date is None
     quote = None
     # The legacy quote API also supports callers that omit pickup and destination text.
-    if not one_way or payload.pickup_location is None or dest is not None or route is not None:
+    if not one_way or payload.pickup_location is None or dest is not None:
         quote = compute_authoritative_quote(
             vehicle=vehicle,
             trip_type=payload.trip_type,
@@ -86,7 +84,6 @@ async def preview_quote(
             pickup_time=payload.pickup_time,
             pricing_rule=rule,
             destination=dest,
-            route_distance_km=Decimal(str(route.distance_km)) if route else None,
             cabin_preference=payload.cabin_preference,
         )
     sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))
@@ -95,9 +92,7 @@ async def preview_quote(
         quoted_price=quote,
         currency=currency,
         ac_surcharge=get_ac_surcharge(vehicle, payload.cabin_preference) if quote is not None else Decimal("0"),
-        route=route,
-        route_estimate_token=issue_route_estimate_token(payload, route) if route else None,
-        standard_route=one_way and route is None and dest is not None,
+        standard_route=one_way and dest is not None,
     )
 
 
@@ -157,12 +152,6 @@ async def _save_booking(
     dest = None
     if payload.destination_id:
         dest = await db.scalar(select(Destination).where(Destination.id == payload.destination_id, Destination.is_active.is_(True)))
-    route_distance_km = quoted_route_distance(cab_request) if cab_request else None
-    if cab_request and route_distance_km is None:
-        # Resolve the route before taking the vehicle lock so provider latency cannot block other bookings.
-        route = await estimate_outstation_route(payload, dest.slug if dest else None)
-        route_distance_km = Decimal(str(route.distance_km)) if route else None
-
     vehicle = await db.scalar(
         select(Vehicle).where(Vehicle.id == payload.vehicle_id, Vehicle.is_available.is_(True)).with_for_update()
     )
@@ -189,7 +178,7 @@ async def _save_booking(
     quoted_price = None
     if (
         cab_request is None
-        or (payload.trip_type == "outstation" and payload.return_date is None and (route_distance_km is not None or dest is not None))
+        or (payload.trip_type == "outstation" and payload.return_date is None and dest is not None)
         or (payload.trip_type == "local" and cab_request.local_hours == (rule.min_hours if rule else 4))
     ):
         quoted_price = compute_authoritative_quote(
@@ -200,7 +189,6 @@ async def _save_booking(
             pickup_time=payload.pickup_time,
             pricing_rule=rule,
             destination=dest,
-            route_distance_km=route_distance_km,
             cabin_preference=cabin_preference,
         )
     sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))

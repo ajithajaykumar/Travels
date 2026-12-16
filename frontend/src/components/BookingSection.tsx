@@ -1,15 +1,14 @@
-import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, LoaderCircle, MapPin, MapPinOff, X, Zap } from 'lucide-react';
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { ArrowLeft, ArrowRight, CalendarDays, CheckCircle2, X, Zap } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ApiError, apiRequest } from '../lib/api';
 import { rememberBooking } from '../lib/bookingHistory';
 import { formatMoney } from '../lib/format';
 import type { Destination, Vehicle } from '../types';
-import { BookingLocationField, type TripLocation } from './BookingLocationField';
+import { BookingLocationField } from './BookingLocationField';
 import { PickupTimeField } from './PickupTimeField';
 
 const STEPS = ['Trip Details', 'Car and Fare', 'Request a Cab'];
-const RoutePreviewMap = lazy(() => import('./RoutePreviewMap'));
 const TRIP_TYPES = [
   { value: 'one-way', label: 'One-Way', detail: 'Outstation' },
   { value: 'round-trip', label: 'Round-Trip', detail: 'Outstation' },
@@ -33,7 +32,6 @@ const indiaDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kolkata' })
 const displayDate = new Intl.DateTimeFormat('en-IN', {
   day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
 });
-const distanceFormat = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 });
 
 type TripType = (typeof TRIP_TYPES)[number]['value'];
 type Step = 0 | 1 | 2;
@@ -43,16 +41,7 @@ type Fare = {
   currency: string;
   ac_surcharge: string;
   standard_route: boolean;
-  route_estimate_token: string | null;
-  route: { distance_km: number; duration_minutes: number; coordinates: [number, number][] } | null;
 };
-
-function formatDriveTime(minutes: number) {
-  const hours = Math.floor(minutes / 60);
-  const remaining = minutes % 60;
-  if (!hours) return `${remaining} min`;
-  return remaining ? `${hours} hr ${remaining} min` : `${hours} hr`;
-}
 
 function getRoutePlaces(name: string): string[] {
   const dropOffs = name.replace(/^.*?(?:→|->|\s+to\s+)/i, '');
@@ -95,10 +84,8 @@ export function BookingSection({
   const successOk = useRef<HTMLButtonElement>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [tripType, setTripType] = useState<TripType>('one-way');
-  const [pickupLocation, setPickupLocation] = useState<TripLocation>({ label: '' });
-  const [destinationLocation, setDestinationLocation] = useState<TripLocation>({ label: '' });
-  const pickup = pickupLocation.label;
-  const destination = destinationLocation.label;
+  const [pickup, setPickupLocation] = useState('');
+  const [destination, setDestinationLocation] = useState('');
   const [travelDate, setTravelDate] = useState('');
   const [pickupTime, setPickupTime] = useState('');
   const [returnDate, setReturnDate] = useState('');
@@ -109,7 +96,6 @@ export function BookingSection({
   const [error, setError] = useState('');
   const [locatingField, setLocatingField] = useState<'pickup' | 'destination' | null>(null);
   const [fareResult, setFareResult] = useState<{ request: string; fare: Fare | null } | null>(null);
-  const [showRouteMap, setShowRouteMap] = useState(false);
   const [sendingRequest, setSendingRequest] = useState(false);
   const [requestError, setRequestError] = useState('');
   const [bookingSuccessOpen, setBookingSuccessOpen] = useState(false);
@@ -124,11 +110,10 @@ export function BookingSection({
     if (prefill.vehicleId) setVehicleId(prefill.vehicleId);
     const routeName = prefill.destination?.name || prefill.destinationName;
     if (routeName) {
-      setDestinationLocation({ label: routeName });
+      setDestinationLocation(routeName);
       setTripType((current) => current === 'local' ? 'one-way' : current);
     }
     setError('');
-    setShowRouteMap(false);
     setBookingSuccessOpen(false);
     setRequestError('');
     setSearchParams((prev) => {
@@ -182,16 +167,10 @@ export function BookingSection({
   const singlePlaceRoutes = routesWithPlaces.filter(({ places }) =>
     places.length === 1 && places[0].toLowerCase() === destinationKey);
   const knownRoute = destinations.find((route) => route.name.trim().toLowerCase() === destinationKey)
-    ?? (!destinationLocation.coordinates && singlePlaceRoutes.length === 1 ? singlePlaceRoutes[0].route : undefined);
+    ?? (singlePlaceRoutes.length === 1 ? singlePlaceRoutes[0].route : undefined);
   const local = tripType === 'local';
   const roundTrip = tripType === 'round-trip';
   const canEstimate = local ? Number(hours) === localMinimumHours : !roundTrip;
-  const routingLocations = tripType === 'one-way' ? {
-    pickup_location: pickup.trim(),
-    destination: destination.trim(),
-    pickup_coordinates: pickupLocation.coordinates,
-    destination_coordinates: destinationLocation.coordinates,
-  } : {};
   const quoteRequest = step > 0 && car && canEstimate ? JSON.stringify({
     trip_type: local ? 'local' : 'outstation',
     vehicle_id: car.id,
@@ -199,7 +178,7 @@ export function BookingSection({
     travel_date: travelDate,
     pickup_time: pickupTime,
     cabin_preference: cabin,
-    ...routingLocations,
+    ...(local ? {} : { pickup_location: pickup.trim(), destination: destination.trim() }),
   }) : null;
 
   useEffect(() => {
@@ -223,11 +202,6 @@ export function BookingSection({
   const fareLabel = positiveFare ? formatMoney(price, quoteCurrency, 2) : 'Fare to be confirmed';
   const acFee = currentFare?.ac_surcharge;
   const acFeeNote = acFee && Number(acFee) > 0 ? `Includes ${formatMoney(acFee, quoteCurrency, 2)} for AC.` : '';
-  const route = currentFare?.route;
-  const drivingDistance = route && `${distanceFormat.format(route.distance_km)} km`;
-  const drivingDuration = route && formatDriveTime(route.duration_minutes);
-  const routeSummary = route && `${drivingDistance} driving · About ${drivingDuration}`;
-  const routeRequested = tripType === 'one-way' && Boolean(quoteRequest);
 
   function goTo(next: Step) {
     setError('');
@@ -284,7 +258,6 @@ export function BookingSection({
     }
 
     const details = {
-      ...routingLocations,
       trip_type: local ? 'local' : 'outstation',
       pickup_location: pickup.trim(),
       destination: local ? 'Local hourly hire' : destination.trim(),
@@ -310,13 +283,12 @@ export function BookingSection({
       }
       const receipt = await apiRequest<{ booking_reference: string }>('/bookings/request', {
         method: 'POST',
-        body: JSON.stringify({ ...details, request_id: requestAttempt.current.id, route_estimate_token: currentFare?.route_estimate_token }),
+        body: JSON.stringify({ ...details, request_id: requestAttempt.current.id }),
       });
       rememberBooking({ reference: receipt.booking_reference, travelDate });
       requestAttempt.current = null;
-      setPickupLocation({ label: '' });
-      setDestinationLocation({ label: '' });
-      setShowRouteMap(false);
+      setPickupLocation('');
+      setDestinationLocation('');
       setTravelDate('');
       setPickupTime('');
       setReturnDate('');
@@ -347,14 +319,14 @@ export function BookingSection({
       setError(`Enter your ${fieldLabel} address or landmark.`);
       return;
     }
-    const initialValue = target === 'pickup' ? pickupLocation : destinationLocation;
+    const initialValue = target === 'pickup' ? pickup : destination;
     const updateField = target === 'pickup' ? setPickupLocation : setDestinationLocation;
     setLocatingField(target);
     setError('');
     navigator.geolocation.getCurrentPosition(({ coords }) => {
       const { latitude, longitude } = coords;
       const label = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-      updateField((current) => current === initialValue ? { label, coordinates: { latitude, longitude } } : current);
+      updateField((current) => current === initialValue ? label : current);
       setLocatingField(null);
     }, () => {
       setError(`Location is unavailable. Enter your ${fieldLabel} address or landmark.`);
@@ -403,7 +375,7 @@ export function BookingSection({
               </div>
             </fieldset>
 
-            <BookingLocationField kind="pickup" value={pickupLocation} presets={PICKUPS}
+            <BookingLocationField kind="pickup" value={pickup} presets={PICKUPS}
               locating={locatingField === 'pickup'} locationBusy={locatingField !== null}
               onChange={setPickupLocation} onLocate={() => fillCurrentLocation('pickup')} />
 
@@ -413,7 +385,7 @@ export function BookingSection({
                 <input type="number" min={1} max={24} value={hours} onChange={(event) => setHours(event.target.value)} placeholder={localMinimumHours ? `e.g. ${localMinimumHours}` : 'e.g. 4'} required className="home-field" />
               </label>
             ) : (
-              <BookingLocationField kind="destination" value={destinationLocation} presets={[...destinationPresets.values()]}
+              <BookingLocationField kind="destination" value={destination} presets={[...destinationPresets.values()]}
                 locating={locatingField === 'destination'} locationBusy={locatingField !== null}
                 onChange={setDestinationLocation} onLocate={() => fillCurrentLocation('destination')} />
             )}
@@ -469,69 +441,16 @@ export function BookingSection({
             </div>
 
             {car && (
-              <div className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div aria-live="polite">
-                    <p className="text-sm font-semibold text-blue-900">{farePending ? 'Checking estimate…' : positiveFare ? `Estimated fare ${fareLabel}` : fareLabel}</p>
-                    {acFeeNote && <p className="mt-1 text-sm text-blue-900">{acFeeNote}</p>}
-                    {routeSummary && !showRouteMap && <p className="mt-1 text-sm text-blue-900">{routeSummary}</p>}
-                    {currentFare?.standard_route && <p className="mt-1 text-sm text-blue-900">Based on the standard route.</p>}
-                    <p className="mt-1 text-sm text-blue-900">KGR Travels will confirm the final fare and availability.</p>
-                  </div>
-                  {route && (
-                    <button type="button" aria-expanded={showRouteMap} aria-controls="cab-route-preview" onClick={() => setShowRouteMap((shown) => !shown)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-blue-200 bg-white px-3 text-sm font-semibold text-blue-800 hover:bg-blue-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">
-                      <MapPin className="h-4 w-4" aria-hidden="true" /> {showRouteMap ? 'Hide route map' : 'Show route map'}
-                    </button>
-                  )}
-                </div>
-                {routeRequested && !route && (
-                  <div role="status" className="mt-3 flex items-start gap-2 border-t border-blue-100 pt-3 text-sm text-slate-700">
-                    {farePending ? <LoaderCircle className="mt-0.5 h-4 w-4 shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <MapPinOff className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />}
-                    <span>{farePending ? 'Getting the driving route…' : 'The route map is unavailable for this trip. You can still request a cab.'}</span>
-                  </div>
-                )}
+              <div aria-live="polite" className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
+                <p className="text-sm font-semibold text-blue-900">{farePending ? 'Checking estimate…' : positiveFare ? `Estimated fare ${fareLabel}` : fareLabel}</p>
+                {acFeeNote && <p className="mt-1 text-sm text-blue-900">{acFeeNote}</p>}
+                {currentFare?.standard_route && <p className="mt-1 text-sm text-blue-900">Based on the standard route.</p>}
+                <p className="mt-1 text-sm text-blue-900">KGR Travels will confirm the final fare and availability.</p>
               </div>
             )}
 
-            {route && (
-              <section id="cab-route-preview" hidden={!showRouteMap} aria-labelledby="cab-journey-summary" className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                {showRouteMap && (
-                  <>
-                    <div className="px-4 py-4 sm:px-5">
-                      <h4 id="cab-journey-summary" className="mb-3 text-base font-semibold text-slate-900">Journey summary</h4>
-                      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-[minmax(0,.85fr)_minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.4fr)]">
-                        <div className="min-w-0">
-                          <dt className="text-xs font-medium text-slate-600">Driving distance</dt>
-                          <dd className="mt-0.5 font-semibold tabular-nums text-blue-900">{drivingDistance}</dd>
-                        </div>
-                        <div className="min-w-0">
-                          <dt className="text-xs font-medium text-slate-600">Estimated drive time</dt>
-                          <dd className="mt-0.5 font-semibold tabular-nums text-blue-900">{drivingDuration}</dd>
-                        </div>
-                        <div className="min-w-0 border-t border-slate-100 pt-3 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-                          <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><span className="h-2 w-2 shrink-0 rounded-full bg-green-700" aria-hidden="true" />Pickup</dt>
-                          <dd className="mt-1 break-words text-sm font-medium text-slate-900">{pickup.trim()}</dd>
-                        </div>
-                        <div className="min-w-0 border-t border-slate-100 pt-3 lg:pt-0 lg:border-t-0">
-                          <dt className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><span className="h-2 w-2 shrink-0 rounded-full bg-red-600" aria-hidden="true" />Destination</dt>
-                          <dd className="mt-1 break-words text-sm font-medium text-slate-900">{destination.trim()}</dd>
-                        </div>
-                      </dl>
-                    </div>
-                    <Suspense fallback={(
-                      <div role="status" className="flex h-[260px] items-center justify-center gap-2 bg-slate-100 text-sm text-slate-700 md:h-[320px]">
-                        <LoaderCircle className="h-4 w-4 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Loading route map…
-                      </div>
-                    )}>
-                      <RoutePreviewMap coordinates={route.coordinates} pickup={pickup.trim()} destination={destination.trim()} />
-                    </Suspense>
-                  </>
-                )}
-              </section>
-            )}
-
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={() => { setShowRouteMap(false); goTo(0); }} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
+              <button type="button" onClick={() => goTo(0)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
               <button type="submit" disabled={!car} className={primaryClass}>Review trip <ArrowRight className="h-4 w-4" aria-hidden="true" /></button>
             </div>
           </form>
@@ -560,7 +479,6 @@ export function BookingSection({
                 <dt className="font-semibold text-slate-600">Estimated fare</dt>
                 <dd className="text-slate-900">{farePending ? 'Checking estimate…' : fareLabel}</dd>
                 {acFeeNote && <dd className="text-slate-700">{acFeeNote}</dd>}
-                {routeSummary && <dd className="text-slate-700">{routeSummary}</dd>}
                 {currentFare?.standard_route && <dd className="text-slate-700">Based on the standard route.</dd>}
               </div>
             </dl>
