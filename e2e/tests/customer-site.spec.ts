@@ -39,9 +39,19 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     expect(pageErrors).toEqual([]);
   });
 
-  test('Destination suggestions list individual places and quote a single stop', async ({ page }) => {
-    await page.route('**/api/v1/bookings/quote', (route) => route.fulfill({
-      json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: false },
+  test('Destination suggestions list individual places and show car rates for an unpriced stop', async ({ page }) => {
+    await page.route('**/api/v1/public/bootstrap', async (route) => {
+      const response = await route.fetch();
+      const bootstrap = await response.json();
+      const [first, second] = bootstrap.vehicles.filter((vehicle: { is_available: boolean; passenger_capacity: number }) =>
+        vehicle.is_available && vehicle.passenger_capacity >= 2);
+      first.per_km_rate = '12.50';
+      second.per_km_rate = '13.00';
+      await route.fulfill({ response, json: bootstrap });
+    });
+    await page.route('**/api/v1/bookings/request', (route) => route.fulfill({
+      status: 201,
+      json: { booking_reference: 'KGR-E2EQUOTE00000000000000' },
     }));
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
 
@@ -59,11 +69,25 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await timeInput.fill('10:30');
     await timeInput.press('Tab');
     await page.getByRole('button', { name: 'Check Fare' }).click();
-    const quoteRequest = page.waitForRequest('**/api/v1/bookings/quote');
-    await page.locator('#reserve').getByRole('combobox', { name: 'Car', exact: true }).selectOption({ index: 1 });
-    const quote = (await quoteRequest).postDataJSON();
-    expect(quote.destination).toBe('Rameswaram');
-    expect(quote.destination_id).toBeUndefined();
+    const booking = page.locator('#reserve');
+    const car = booking.getByRole('combobox', { name: 'Car', exact: true });
+    await expect(booking.getByText('Outstation rate')).toHaveCount(0);
+    await car.selectOption({ index: 1 });
+    await expect(booking.getByText('₹12.5 / km', { exact: true })).toBeVisible();
+    await expect(booking.getByText('Fare to be confirmed')).toBeVisible();
+    await car.selectOption({ index: 2 });
+    await expect(booking.getByText('₹13 / km', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹12.5 / km', { exact: true })).toHaveCount(0);
+
+    await booking.getByRole('button', { name: 'Review trip' }).click();
+    await expect(booking.getByText('₹13 / km', { exact: true })).toBeVisible();
+    await booking.getByLabel('Name').fill('Test Guest');
+    await booking.getByLabel('Mobile number').fill('9876543210');
+    await booking.getByLabel('Email').fill('guest@example.com');
+    const cabRequest = page.waitForRequest('**/api/v1/bookings/request');
+    await booking.getByRole('button', { name: 'Request a quote' }).click();
+    expect((await cabRequest).postDataJSON()).toMatchObject({ destination: 'Rameswaram', destination_id: null });
+    await expect(page.getByRole('dialog')).toContainText('Booking sent to KGR Travels successfully');
   });
 
   test('The standard fare loads and carries through to trip review', async ({ page }) => {
@@ -71,7 +95,13 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     const quoteDelay = new Promise<void>((resolve) => { releaseQuote = resolve; });
     await page.route('**/api/v1/bookings/quote', async (route) => {
       await quoteDelay;
-      await route.fulfill({ json: { quoted_price: '2310.00', currency: 'INR', ac_surcharge: '0', standard_route: true } });
+      const withAC = route.request().postDataJSON().cabin_preference === 'AC';
+      await route.fulfill({ json: {
+        quoted_price: withAC ? '2310.00' : '2000.00',
+        currency: 'INR',
+        ac_surcharge: withAC ? '310.00' : '0',
+        standard_route: true,
+      } });
     });
 
     try {
@@ -88,12 +118,24 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     } finally {
       releaseQuote();
     }
-    await expect(page.getByText('Estimated fare ₹2,310')).toBeVisible();
+    const booking = page.locator('#reserve');
+    const acSurcharge = booking.getByText('AC surcharge included');
+    await expect(booking.getByText('Outstation rate')).toBeVisible();
+    await expect(booking.getByText('Estimated fare', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹2,310', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹2,000', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹310', { exact: true })).toBeVisible();
+    await expect(acSurcharge).toBeVisible();
     await expect(page.getByText('Based on the standard route.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Show route map' })).toHaveCount(0);
+    await page.getByLabel('AC preference').selectOption('Non-AC');
+    await expect(booking.getByText('₹2,000', { exact: true })).toBeVisible();
+    await expect(acSurcharge).toHaveCount(0);
+    await page.getByLabel('AC preference').selectOption('AC');
     await page.getByRole('button', { name: 'Review trip' }).click();
     await expect(page.getByRole('heading', { name: 'Request a Cab' })).toBeVisible();
-    await expect(page.getByText('₹2,310', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹2,310', { exact: true })).toBeVisible();
+    await expect(acSurcharge).toBeVisible();
   });
 
   test('TC-C2: Guest booking shows success popup only (no details), and tracking requires matching reference + mobile', async ({ page }) => {

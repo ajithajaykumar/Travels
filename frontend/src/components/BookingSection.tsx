@@ -43,6 +43,46 @@ type Fare = {
   standard_route: boolean;
 };
 
+function FareBreakdown({ estimate, pending }: { estimate: Fare | null; pending: boolean }) {
+  if (pending) return <p className="text-sm font-semibold text-blue-900">Checking estimate…</p>;
+
+  if (!estimate) {
+    return (
+      <>
+        <p className="text-sm font-semibold text-blue-900">Fare to be confirmed</p>
+        <p className="mt-1 text-sm text-slate-700">KGR Travels will share the fare and any extra charges before confirming your booking.</p>
+      </>
+    );
+  }
+
+  const { quoted_price: total, ac_surcharge: acSurcharge, currency } = estimate;
+  const tripFare = Number(total) - Number(acSurcharge);
+  return (
+    <>
+      <dl className="space-y-1 text-sm">
+        <div className="flex justify-between gap-3 font-semibold text-blue-900">
+          <dt>Estimated fare</dt>
+          <dd className="tabular-nums">{formatMoney(total, currency, 2)}</dd>
+        </div>
+        {Number(acSurcharge) > 0 && (
+          <>
+            <div className="flex justify-between gap-3 text-slate-700">
+              <dt>Trip fare</dt>
+              <dd className="tabular-nums">{formatMoney(tripFare, currency, 2)}</dd>
+            </div>
+            <div className="flex justify-between gap-3 text-slate-700">
+              <dt>AC surcharge included</dt>
+              <dd className="tabular-nums">{formatMoney(acSurcharge, currency, 2)}</dd>
+            </div>
+          </>
+        )}
+      </dl>
+      {estimate.standard_route && <p className="mt-2 text-sm text-slate-700">Based on the standard route.</p>}
+      <p className="mt-1 text-sm text-slate-700">KGR Travels will confirm the final fare, cab availability, and any tolls, parking or permit charges.</p>
+    </>
+  );
+}
+
 function getRoutePlaces(name: string): string[] {
   const dropOffs = name.replace(/^.*?(?:→|->|\s+to\s+)/i, '');
   return dropOffs.split('&').map((place) => place.trim()).filter(Boolean);
@@ -170,7 +210,7 @@ export function BookingSection({
     ?? (singlePlaceRoutes.length === 1 ? singlePlaceRoutes[0].route : undefined);
   const local = tripType === 'local';
   const roundTrip = tripType === 'round-trip';
-  const canEstimate = local ? Number(hours) === localMinimumHours : !roundTrip;
+  const canEstimate = local ? Number(hours) === (localMinimumHours ?? 4) : !roundTrip && Boolean(knownRoute);
   const quoteRequest = step > 0 && car && canEstimate ? JSON.stringify({
     trip_type: local ? 'local' : 'outstation',
     vehicle_id: car.id,
@@ -196,12 +236,19 @@ export function BookingSection({
 
   const currentFare = fareResult?.request === quoteRequest ? fareResult.fare : null;
   const farePending = Boolean(quoteRequest && fareResult?.request !== quoteRequest);
-  const price = currentFare?.quoted_price;
-  const positiveFare = price != null && Number(price) > 0;
-  const quoteCurrency = currentFare?.currency || currency;
-  const fareLabel = positiveFare ? formatMoney(price, quoteCurrency, 2) : 'Fare to be confirmed';
-  const acFee = currentFare?.ac_surcharge;
-  const acFeeNote = acFee && Number(acFee) > 0 ? `Includes ${formatMoney(acFee, quoteCurrency, 2)} for AC.` : '';
+  const estimate = currentFare && Number(currentFare.quoted_price) > 0 ? currentFare : null;
+  const requestLabel = farePending || estimate ? 'Send cab request' : 'Request a quote';
+  const fareSummary = car && (
+    <div aria-live="polite" className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
+      {!local && (
+        <dl className="mb-3 flex justify-between gap-3 border-b border-blue-100 pb-3 text-sm font-semibold text-blue-900">
+          <dt>Outstation rate</dt>
+          <dd className="whitespace-nowrap tabular-nums">{formatMoney(car.per_km_rate, currency, 2)} / km</dd>
+        </dl>
+      )}
+      <FareBreakdown estimate={estimate} pending={farePending} />
+    </div>
+  );
 
   function goTo(next: Step) {
     setError('');
@@ -440,14 +487,7 @@ export function BookingSection({
               </div>
             </div>
 
-            {car && (
-              <div aria-live="polite" className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
-                <p className="text-sm font-semibold text-blue-900">{farePending ? 'Checking estimate…' : positiveFare ? `Estimated fare ${fareLabel}` : fareLabel}</p>
-                {acFeeNote && <p className="mt-1 text-sm text-blue-900">{acFeeNote}</p>}
-                {currentFare?.standard_route && <p className="mt-1 text-sm text-blue-900">Based on the standard route.</p>}
-                <p className="mt-1 text-sm text-blue-900">KGR Travels will confirm the final fare and availability.</p>
-              </div>
-            )}
+            {fareSummary}
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button type="button" onClick={() => goTo(0)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
@@ -459,7 +499,7 @@ export function BookingSection({
         {step === 2 && (
           <div className="space-y-4">
             <p className="text-sm text-slate-700">
-              Review your trip and enter your contact details. KGR Travels will confirm availability and the final fare.
+              Review your trip and enter your contact details.
             </p>
             <dl className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm sm:grid-cols-2">
               <div className="min-w-0">
@@ -475,13 +515,8 @@ export function BookingSection({
                 <dt className="font-semibold text-slate-600">Car preference</dt>
                 <dd className="text-slate-900">{car?.name || 'Car unavailable'} · {cabin} · {passengers} {passengers === 1 ? 'passenger' : 'passengers'}</dd>
               </div>
-              <div aria-live="polite">
-                <dt className="font-semibold text-slate-600">Estimated fare</dt>
-                <dd className="text-slate-900">{farePending ? 'Checking estimate…' : fareLabel}</dd>
-                {acFeeNote && <dd className="text-slate-700">{acFeeNote}</dd>}
-                {currentFare?.standard_route && <dd className="text-slate-700">Based on the standard route.</dd>}
-              </div>
             </dl>
+            {fareSummary}
             <form onSubmit={submitRequest} className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-3">
                 <label className="text-sm font-semibold text-slate-700">
@@ -501,7 +536,7 @@ export function BookingSection({
               {requestError && <p role="alert" className="text-sm font-medium text-rose-700">{requestError}</p>}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button type="button" disabled={sendingRequest} onClick={() => goTo(1)} className={backClass}><ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back</button>
-                <button type="submit" disabled={!car || sendingRequest} className={primaryClass}>{sendingRequest ? 'Sending request…' : 'Send cab request'}</button>
+                <button type="submit" disabled={!car || sendingRequest} className={primaryClass}>{sendingRequest ? 'Sending request…' : requestLabel}</button>
               </div>
             </form>
           </div>
