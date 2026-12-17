@@ -53,6 +53,15 @@ class QuotePreviewRequest(BookingLocationInput):
         return self
 
 
+class ReverseGeocodeRequest(BaseModel):
+    latitude: float = Field(ge=-90, le=90)
+    longitude: float = Field(ge=-180, le=180)
+
+
+class ReverseGeocodeResponse(BaseModel):
+    address: str
+
+
 class BookingCreateRequest(BookingLocationInput):
     trip_type: TripType
     pickup_location: str = Field(min_length=3, max_length=255)

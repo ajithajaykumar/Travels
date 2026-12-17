@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import List
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -70,6 +70,7 @@ class Settings(BaseSettings):
     FAST2SMS_API_KEY: str = ""
 
     DEMO_BOOKING_PHONE_LOOKUP: bool = False
+    GEOAPIFY_API_KEY: SecretStr = SecretStr("")
 
     FRONTEND_URL: str = "http://localhost:5173"
     UPLOAD_DIR: str = "/home/finstein-emp/Documents/travel/backend/uploads"

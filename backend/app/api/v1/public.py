@@ -1,16 +1,27 @@
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.rate_limit import get_client_ip, rate_limiter
 from app.db.session import get_db
 from app.models import Destination, PricingRule, Review, SiteSetting, Vehicle
 from app.schemas.admin import PricingRuleOut
-from app.schemas.booking import DestinationOut, ReviewOut, VehicleOut
+from app.schemas.booking import DestinationOut, ReverseGeocodeRequest, ReverseGeocodeResponse, ReviewOut, VehicleOut
+from app.services.geocoding import reverse_geocode
 
 router = APIRouter(prefix="/public", tags=["Public"])
+
+
+@router.post("/reverse-geocode", response_model=ReverseGeocodeResponse)
+async def lookup_address(coordinates: ReverseGeocodeRequest, request: Request) -> ReverseGeocodeResponse:
+    await rate_limiter.check(f"reverse-geocode:ip:{get_client_ip(request)}", limit=10)
+    address = await reverse_geocode(coordinates)
+    if address is None:
+        raise HTTPException(status_code=404, detail="No nearby address found. Enter an address or landmark.")
+    return ReverseGeocodeResponse(address=address)
 
 
 @router.get("/bootstrap")

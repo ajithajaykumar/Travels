@@ -36,6 +36,8 @@ Visit `http://localhost:5173`.
 
 For a local preview with disposable bookings, set `DEMO_BOOKING_PHONE_LOOKUP=true` in the backend environment. It enables phone-only Booking History on loopback connections in development. The public site uses the mobile number with a saved booking reference or an authorized account.
 
+To let the booking form's location buttons fill in an address, set `GEOAPIFY_API_KEY` in the backend `.env` and restart the API. The key is available from [Geoapify MyProjects](https://myprojects.geoapify.com/). The backend sends coordinates only when a customer uses a location button. Customers can type an address or landmark whenever the lookup is unavailable.
+
 ## Verification & Security Tests
 ```bash
 cd backend

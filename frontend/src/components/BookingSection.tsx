@@ -119,6 +119,7 @@ export function BookingSection({
   const heading = useRef<HTMLHeadingElement>(null);
   const focusStep = useRef(false);
   const requestInFlight = useRef(false);
+  const locationRequest = useRef<AbortController>(null);
   const requestAttempt = useRef<{ details: string; id: string } | null>(null);
   const appliedPrefill = useRef<BookingPrefill | null>(null);
   const successOk = useRef<HTMLButtonElement>(null);
@@ -135,6 +136,7 @@ export function BookingSection({
   const [cabin, setCabin] = useState<CabinPreference>('AC');
   const [error, setError] = useState('');
   const [locatingField, setLocatingField] = useState<'pickup' | 'destination' | null>(null);
+  const [addressLookupUsed, setAddressLookupUsed] = useState(false);
   const [fareResult, setFareResult] = useState<{ request: string; fare: Fare | null } | null>(null);
   const [sendingRequest, setSendingRequest] = useState(false);
   const [requestError, setRequestError] = useState('');
@@ -142,6 +144,8 @@ export function BookingSection({
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+
+  useEffect(() => () => locationRequest.current?.abort(), []);
 
   useEffect(() => {
     // Run once per "Book" click (each click makes a new prefill object), not on every step change.
@@ -251,6 +255,9 @@ export function BookingSection({
   );
 
   function goTo(next: Step) {
+    locationRequest.current?.abort();
+    locationRequest.current = null;
+    setLocatingField(null);
     setError('');
     setRequestError('');
     focusStep.current = true;
@@ -336,6 +343,7 @@ export function BookingSection({
       requestAttempt.current = null;
       setPickupLocation('');
       setDestinationLocation('');
+      setAddressLookupUsed(false);
       setTravelDate('');
       setPickupTime('');
       setReturnDate('');
@@ -362,23 +370,49 @@ export function BookingSection({
 
   function fillCurrentLocation(target: 'pickup' | 'destination') {
     const fieldLabel = target === 'pickup' ? 'pickup' : 'destination';
+    if (locationRequest.current) return;
     if (!navigator.geolocation) {
       setError(`Enter your ${fieldLabel} address or landmark.`);
       return;
     }
     const initialValue = target === 'pickup' ? pickup : destination;
     const updateField = target === 'pickup' ? setPickupLocation : setDestinationLocation;
+    const controller = new AbortController();
+    locationRequest.current = controller;
     setLocatingField(target);
     setError('');
-    navigator.geolocation.getCurrentPosition(({ coords }) => {
-      const { latitude, longitude } = coords;
-      const label = `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`;
-      updateField((current) => current === initialValue ? label : current);
+
+    function finishLookup() {
+      locationRequest.current = null;
       setLocatingField(null);
+    }
+
+    navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+      if (controller.signal.aborted) return;
+      try {
+        const { address } = await apiRequest<{ address: string }>('/public/reverse-geocode', {
+          method: 'POST',
+          body: JSON.stringify({ latitude: coords.latitude, longitude: coords.longitude }),
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+        updateField((current) => current === initialValue ? address : current);
+        setAddressLookupUsed(true);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          const message = error instanceof ApiError && error.status === 404
+            ? 'No nearby address was found.'
+            : 'Address lookup is temporarily unavailable. Try the location button again.';
+          setError(`${message} You can enter your ${fieldLabel} address or landmark.`);
+        }
+      } finally {
+        if (!controller.signal.aborted) finishLookup();
+      }
     }, () => {
+      if (controller.signal.aborted) return;
       setError(`Location is unavailable. Enter your ${fieldLabel} address or landmark.`);
-      setLocatingField(null);
-    }, { timeout: 8000 });
+      finishLookup();
+    }, { enableHighAccuracy: true, timeout: 8000 });
   }
 
   return (
@@ -454,6 +488,15 @@ export function BookingSection({
               </label>
             )}
             <button type="submit" className="home-check-fare">Check Fare <ArrowRight aria-hidden="true" /></button>
+            {locatingField && <p role="status" className="sr-only">Finding your address…</p>}
+            {addressLookupUsed && (
+              <p className="col-span-full text-xs text-slate-600" role="status">
+                Check the suggested address and add a landmark if needed. Powered by{' '}
+                <a className="underline" href="https://www.geoapify.com/" target="_blank" rel="noreferrer">Geoapify</a>
+                {' · '}
+                <a className="underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>
+              </p>
+            )}
             {error && <p role="alert" className="home-trip-error text-sm font-medium text-rose-700">{error}</p>}
           </form>
         )}

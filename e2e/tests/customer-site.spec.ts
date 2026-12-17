@@ -2,12 +2,9 @@ import { expect, test } from '@playwright/test';
 import { CUSTOMER_URL, tomorrowIST } from './helpers';
 
 test.describe('Customer Website (http://127.0.0.1:5173)', () => {
-  test('TC-C1: Homepage renders hero, fleet cards, vehicle modal, and routes without login links', async ({ page, context }) => {
+  test('TC-C1: Homepage renders hero, fleet cards, vehicle modal, and routes without login links', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
-
-    await context.grantPermissions(['geolocation'], { origin: CUSTOMER_URL });
-    await context.setGeolocation({ latitude: 10.7905, longitude: 78.7047 });
 
     await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
 
@@ -31,12 +28,40 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await expect(page.getByRole('link', { name: 'Login' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Customer Login' })).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Use current location', exact: true }).click();
-    await expect(page.getByLabel('Pickup location')).toHaveValue('10.7905, 78.7047');
-    await page.getByRole('button', { name: 'Use current drop-off location', exact: true }).click();
-    await expect(page.getByLabel('Destination')).toHaveValue('10.7905, 78.7047');
-
     expect(pageErrors).toEqual([]);
+  });
+
+  test('The location buttons fill an editable address and preserve it if lookup fails', async ({ page, context }) => {
+    const coordinates = { latitude: 10.7905, longitude: 78.7047 };
+    const address = 'Srirangam, Tiruchirappalli';
+    let lookupAvailable = true;
+    await context.grantPermissions(['geolocation'], { origin: CUSTOMER_URL });
+    await context.setGeolocation(coordinates);
+    await page.route('**/api/v1/public/reverse-geocode', (route) => {
+      expect(route.request().method()).toBe('POST');
+      expect(route.request().postDataJSON()).toEqual(coordinates);
+      return lookupAvailable
+        ? route.fulfill({ json: { address } })
+        : route.fulfill({ status: 503, json: { detail: 'Address lookup is unavailable.' } });
+    });
+
+    await page.goto(CUSTOMER_URL, { waitUntil: 'domcontentloaded' });
+    const pickup = page.getByLabel('Pickup location');
+    const destination = page.getByLabel('Destination');
+    await page.getByRole('button', { name: 'Use current location', exact: true }).click();
+    await expect(pickup).toHaveValue(address);
+    await expect(page.getByRole('link', { name: 'Geoapify' })).toBeVisible();
+    await pickup.fill(`${address}, main entrance`);
+    const locateDestination = page.getByRole('button', { name: 'Use current drop-off location', exact: true });
+    await locateDestination.click();
+    await expect(destination).toHaveValue(address);
+    await expect(pickup).toHaveValue(`${address}, main entrance`);
+
+    lookupAvailable = false;
+    await locateDestination.click();
+    await expect(page.getByRole('alert')).toContainText('Address lookup is temporarily unavailable.');
+    await expect(page.getByRole('alert')).toContainText('enter your destination address or landmark.');
+    await expect(destination).toHaveValue(address);
   });
 
   test('Destination suggestions list individual places and show car rates for an unpriced stop', async ({ page }) => {
