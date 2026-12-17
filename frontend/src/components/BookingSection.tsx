@@ -242,12 +242,13 @@ export function BookingSection({
   const farePending = Boolean(quoteRequest && fareResult?.request !== quoteRequest);
   const estimate = currentFare && Number(currentFare.quoted_price) > 0 ? currentFare : null;
   const requestLabel = farePending || estimate ? 'Send cab request' : 'Request a quote';
+  const outstationRate = Number(car?.per_km_rate ?? 0) + (cabin === 'AC' ? Number(car?.ac_surcharge_per_km ?? 0) : 0);
   const fareSummary = car && (
     <div aria-live="polite" className="rounded-xl border border-blue-100 bg-blue-50 p-3.5">
       {!local && (
         <dl className="mb-3 flex justify-between gap-3 border-b border-blue-100 pb-3 text-sm font-semibold text-blue-900">
           <dt>Outstation rate</dt>
-          <dd className="whitespace-nowrap tabular-nums">{formatMoney(car.per_km_rate, currency, 2)} / km</dd>
+          <dd className="whitespace-nowrap tabular-nums">{formatMoney(outstationRate, currency, 2)} / km</dd>
         </dl>
       )}
       <FareBreakdown estimate={estimate} pending={farePending} />

@@ -29,6 +29,7 @@ class Vehicle(Base):
     airport_flat_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     per_km_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     ac_surcharge: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, server_default=text("0"))
+    ac_surcharge_per_km: Mapped[Optional[Decimal]] = mapped_column(Numeric(10, 2), nullable=True)
     is_available: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
     featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     image_url: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -43,6 +44,7 @@ class Vehicle(Base):
         CheckConstraint("luggage_capacity >= 0", name="ck_vehicle_luggage"),
         CheckConstraint("hourly_rate >= 0 AND daily_rate >= 0 AND airport_flat_rate >= 0", name="ck_vehicle_rates"),
         CheckConstraint("ac_surcharge >= 0", name="ck_vehicle_ac_surcharge"),
+        CheckConstraint("ac_surcharge_per_km >= 0", name="ck_vehicle_ac_surcharge_per_km"),
     )
 
 

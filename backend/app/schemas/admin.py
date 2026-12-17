@@ -78,6 +78,7 @@ class VehicleUpsertRequest(StrictSchema):
     airport_flat_rate: Decimal = Field(ge=0, le=100000)
     per_km_rate: Decimal = Field(ge=0, le=1000)
     ac_surcharge: Decimal = Field(default=Decimal("0"), ge=0, le=100000, decimal_places=2)
+    ac_surcharge_per_km: Decimal | None = Field(default=None, ge=0, le=1000, decimal_places=2)
     is_available: bool = True
     featured: bool = False
     image_url: str = Field(min_length=1, max_length=500)

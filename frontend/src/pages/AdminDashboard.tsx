@@ -222,7 +222,7 @@ export default function AdminDashboard() {
     daily_rate: '2300',
     airport_flat_rate: '0',
     per_km_rate: '13',
-    ac_surcharge: '0',
+    ac_surcharge_per_km: '',
     image_url: '/images/car-maruti-suzuki.webp',
   });
   const [showAddDest, setShowAddDest] = useState(false);
@@ -1062,15 +1062,15 @@ export default function AdminDashboard() {
                   No matching bookings found.
                 </div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-2">
                   {bookings.map((b) => (
                     <div
                       key={b.id}
-                      className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm transition hover:shadow-md space-y-4"
+                      className="space-y-2 rounded-xl border border-slate-200/80 bg-white p-3 shadow-sm transition hover:shadow-md"
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-3.5">
-                        <div className="space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-blue-700">
                               {b.booking_reference}
                             </span>
@@ -1079,20 +1079,20 @@ export default function AdminDashboard() {
                             </span>
                             <StatusBadge status={b.status} />
                           </div>
-                          <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                          <h3 className="text-sm font-bold text-slate-900 sm:text-base">
                             {b.customer_name} · {b.vehicle?.name || 'Vehicle'}
                           </h3>
-                          <p className="text-xs text-slate-500">
+                          <p className="break-words text-xs text-slate-500">
                             {b.customer_email} · {b.customer_phone}
                           </p>
                         </div>
                         <div className="text-right">
                           <span className="block text-[11px] text-slate-500">Fare</span>
-                          <p className="text-xl font-bold text-slate-900">{formatMoney(b.quoted_price, b.currency)}</p>
+                          <p className="text-sm font-bold text-slate-900 sm:text-base">{formatMoney(b.quoted_price, b.currency)}</p>
                         </div>
                       </div>
 
-                      <div className="grid gap-3 sm:grid-cols-3 rounded-xl bg-slate-50 p-3.5 text-xs">
+                      <div className="grid gap-2 rounded-lg bg-slate-50 px-2.5 py-2 text-xs sm:grid-cols-3">
                         <div>
                           <span className="block text-[11px] font-medium text-slate-500">Route</span>
                           <span className="font-semibold text-slate-900">
@@ -1108,14 +1108,14 @@ export default function AdminDashboard() {
                         <div>
                           <span className="block text-[11px] font-medium text-slate-500">Cabin / Notes</span>
                           <span className="font-semibold text-slate-900 inline-flex items-center gap-1">
-                            <Snowflake className="h-3.5 w-3.5 text-blue-600" />
+                            <Snowflake className="h-3.5 w-3.5 shrink-0 text-blue-600" />
                             {b.requirements || 'Standard'}
                           </span>
                         </div>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                        <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => {
@@ -1139,7 +1139,7 @@ export default function AdminDashboard() {
                                 note: '',
                               });
                             }}
-                            className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 text-xs font-semibold text-blue-800 hover:bg-blue-100 sm:min-h-8"
                           >
                             <Pencil className="h-3.5 w-3.5" /> View / Edit All Details
                           </button>
@@ -1149,7 +1149,7 @@ export default function AdminDashboard() {
                               <button
                                 type="button"
                                 onClick={() => updateBookingStatus(b.id, 'confirmed')}
-                                className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+                                className="min-h-9 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white hover:bg-blue-800 sm:min-h-8"
                               >
                                 Confirm
                               </button>
@@ -1158,7 +1158,7 @@ export default function AdminDashboard() {
                                 onClick={() =>
                                   updateBookingStatus(b.id, 'rejected', undefined, 'Cab unavailable for requested date/time.')
                                 }
-                                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                                className="min-h-9 rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100 sm:min-h-8"
                               >
                                 Reject
                               </button>
@@ -1169,7 +1169,7 @@ export default function AdminDashboard() {
                               <select
                                 value={assignDriverMap[b.id] || ''}
                                 onChange={(e) => setAssignDriverMap({ ...assignDriverMap, [b.id]: e.target.value })}
-                                className="h-9 rounded-xl border border-slate-300 bg-white px-3 text-xs text-slate-900"
+                                className="h-9 rounded-lg border border-slate-300 bg-white px-2.5 text-xs text-slate-900 sm:h-8"
                               >
                                 <option value="">Select Driver...</option>
                                 {drivers.map((d) => (
@@ -1182,7 +1182,7 @@ export default function AdminDashboard() {
                                 type="button"
                                 disabled={!assignDriverMap[b.id]}
                                 onClick={() => updateBookingStatus(b.id, 'assigned', assignDriverMap[b.id])}
-                                className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40"
+                                className="min-h-9 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white disabled:opacity-40 sm:min-h-8"
                               >
                                 Assign Driver
                               </button>
@@ -1192,7 +1192,7 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={() => updateBookingStatus(b.id, 'in_progress')}
-                              className="rounded-xl bg-blue-700 px-4 py-2 text-xs font-semibold text-white"
+                              className="min-h-9 rounded-lg bg-blue-700 px-3 text-xs font-semibold text-white sm:min-h-8"
                             >
                               Start Trip
                             </button>
@@ -1201,7 +1201,7 @@ export default function AdminDashboard() {
                             <button
                               type="button"
                               onClick={() => updateBookingStatus(b.id, 'completed')}
-                              className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white"
+                              className="min-h-9 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white sm:min-h-8"
                             >
                               Mark Completed
                             </button>
@@ -1382,6 +1382,7 @@ export default function AdminDashboard() {
                         method: 'POST',
                         body: JSON.stringify({
                           ...newVehicle,
+                          ac_surcharge_per_km: newVehicle.ac_surcharge_per_km || null,
                           slug: computedSlug,
                           passenger_capacity: Number(newVehicle.passenger_capacity),
                           luggage_capacity: Number(newVehicle.luggage_capacity),
@@ -1401,7 +1402,7 @@ export default function AdminDashboard() {
                         daily_rate: '2300',
                         airport_flat_rate: '0',
                         per_km_rate: '13',
-                        ac_surcharge: '0',
+                        ac_surcharge_per_km: '',
                         image_url: '/images/car-maruti-suzuki.webp',
                       });
                       loadModule('vehicles');
@@ -1442,10 +1443,12 @@ export default function AdminDashboard() {
                       </div>
                     </div>
                     <label className="block text-[11px] font-semibold text-slate-600">
-                      AC surcharge (₹ per booking)
-                      <input type="number" min={0} max={100000} step="0.01" required
-                        value={newVehicle.ac_surcharge} onChange={(e) => setNewVehicle({ ...newVehicle, ac_surcharge: e.target.value })}
+                      AC charge (₹/km)
+                      <input type="number" min={0} max={1000} step="0.01"
+                        value={newVehicle.ac_surcharge_per_km}
+                        onChange={(e) => setNewVehicle({ ...newVehicle, ac_surcharge_per_km: e.target.value })}
                         className="mt-1 h-10 w-full rounded-xl border border-slate-300 px-3 text-xs" />
+                      <span className="mt-1 block font-normal">Outstation trips. Leave blank for zero extra charge.</span>
                     </label>
                     <div className="sm:col-span-2">
                       <label htmlFor="adm-field-1443" className="mb-1 block text-[11px] font-semibold text-slate-600">Short Description</label>
@@ -1517,10 +1520,12 @@ export default function AdminDashboard() {
                             <span className="block text-[10px] text-slate-500">Full Day</span>
                             <span className="font-bold text-slate-900">₹{v.daily_rate}</span>
                           </div>
-                          <div>
-                            <span className="block text-[10px] text-slate-500">AC surcharge</span>
-                            <span className="font-bold text-slate-900">₹{v.ac_surcharge ?? '0'} per booking</span>
-                          </div>
+                          {v.ac_surcharge_per_km != null && (
+                            <div>
+                              <span className="block text-[10px] text-slate-500">AC charge</span>
+                              <span className="font-bold text-slate-900">₹{v.ac_surcharge_per_km}/km</span>
+                            </div>
+                          )}
                         </div>
 
                         {isEditing ? (
@@ -1541,7 +1546,7 @@ export default function AdminDashboard() {
                                     daily_rate: String(vehicleEditForm.daily_rate),
                                     airport_flat_rate: v.airport_flat_rate,
                                     per_km_rate: String(vehicleEditForm.per_km_rate),
-                                    ac_surcharge: String(vehicleEditForm.ac_surcharge),
+                                    ac_surcharge_per_km: vehicleEditForm.ac_surcharge_per_km || null,
                                     is_available: v.is_available,
                                     featured: v.featured,
                                     image_url: v.image_url,
@@ -1581,10 +1586,12 @@ export default function AdminDashboard() {
                               <input id="adm-field-1567" required type="number" min={1} max={20} value={Number(vehicleEditForm.passenger_capacity || 4)} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, passenger_capacity: Number(e.target.value) })} className="h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
                             </div>
                             <label className="text-[10px] font-semibold text-slate-500">
-                              AC surcharge (₹ per booking)
-                              <input type="number" min={0} max={100000} step="0.01" required
-                                value={String(vehicleEditForm.ac_surcharge ?? '0')} onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, ac_surcharge: e.target.value })}
+                              AC charge (₹/km)
+                              <input type="number" min={0} max={1000} step="0.01"
+                                value={String(vehicleEditForm.ac_surcharge_per_km ?? '')}
+                                onChange={(e) => setVehicleEditForm({ ...vehicleEditForm, ac_surcharge_per_km: e.target.value })}
                                 className="mt-0.5 h-8 w-full rounded-lg border border-slate-300 px-2.5 text-xs" />
+                              <span className="mt-1 block font-normal">Outstation trips. Leave blank for zero extra charge.</span>
                             </label>
                             <div className="col-span-2 flex items-center justify-between pt-1">
                               <button
@@ -1629,7 +1636,7 @@ export default function AdminDashboard() {
                                   hourly_rate: v.hourly_rate,
                                   daily_rate: v.daily_rate,
                                   per_km_rate: v.per_km_rate,
-                                  ac_surcharge: v.ac_surcharge ?? '0',
+                                  ac_surcharge_per_km: v.ac_surcharge_per_km ?? '',
                                 });
                               }}
                               className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"

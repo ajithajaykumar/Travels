@@ -70,8 +70,10 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
       const bootstrap = await response.json();
       const [first, second] = bootstrap.vehicles.filter((vehicle: { is_available: boolean; passenger_capacity: number }) =>
         vehicle.is_available && vehicle.passenger_capacity >= 2);
-      first.per_km_rate = '12.50';
+      first.per_km_rate = '20.00';
+      first.ac_surcharge_per_km = '10.00';
       second.per_km_rate = '13.00';
+      second.ac_surcharge_per_km = null;
       await route.fulfill({ response, json: bootstrap });
     });
     await page.route('**/api/v1/bookings/request', (route) => route.fulfill({
@@ -96,13 +98,19 @@ test.describe('Customer Website (http://127.0.0.1:5173)', () => {
     await page.getByRole('button', { name: 'Check Fare' }).click();
     const booking = page.locator('#reserve');
     const car = booking.getByRole('combobox', { name: 'Car', exact: true });
+    const cabin = booking.getByLabel('AC preference');
     await expect(booking.getByText('Outstation rate')).toHaveCount(0);
     await car.selectOption({ index: 1 });
-    await expect(booking.getByText('₹12.5 / km', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹30 / km', { exact: true })).toBeVisible();
+    await cabin.selectOption('Non-AC');
+    await expect(booking.getByText('₹20 / km', { exact: true })).toBeVisible();
+    await expect(booking.getByText('₹30 / km', { exact: true })).toHaveCount(0);
+    await cabin.selectOption('AC');
+    await expect(booking.getByText('₹30 / km', { exact: true })).toBeVisible();
     await expect(booking.getByText('Fare to be confirmed')).toBeVisible();
     await car.selectOption({ index: 2 });
     await expect(booking.getByText('₹13 / km', { exact: true })).toBeVisible();
-    await expect(booking.getByText('₹12.5 / km', { exact: true })).toHaveCount(0);
+    await expect(booking.getByText('₹30 / km', { exact: true })).toHaveCount(0);
 
     await booking.getByRole('button', { name: 'Review trip' }).click();
     await expect(booking.getByText('₹13 / km', { exact: true })).toBeVisible();

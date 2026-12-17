@@ -190,6 +190,7 @@ class VehicleOut(BaseModel):
     airport_flat_rate: Decimal
     per_km_rate: Decimal
     ac_surcharge: Decimal
+    ac_surcharge_per_km: Decimal | None = None
     is_available: bool
     featured: bool
     image_url: str

@@ -152,7 +152,7 @@ async def test_admin_vehicle_rates_drive_standard_and_ac_quotes(admin):
         "hourly_rate": "300",
         "daily_rate": "1000",
         "airport_flat_rate": "600",
-        "per_km_rate": "12",
+        "per_km_rate": "20",
         "image_url": "/images/car-maruti-suzuki.webp",
     }
     created = await client.post("/api/v1/admin/vehicles", json=vehicle_data)
@@ -160,6 +160,7 @@ async def test_admin_vehicle_rates_drive_standard_and_ac_quotes(admin):
     vehicle = created.json()
     vehicle_path = f"/api/v1/admin/vehicles/{vehicle['id']}"
     assert Decimal(vehicle["ac_surcharge"]) == 0
+    assert vehicle["ac_surcharge_per_km"] is None
     try:
         new_rates = {**vehicle_data, "ac_surcharge": "250.25"}
         updated = await client.put(vehicle_path, json=new_rates)
@@ -195,18 +196,35 @@ async def test_admin_vehicle_rates_drive_standard_and_ac_quotes(admin):
 
             non_ac = await quote(cabin_preference="Non-AC")
             ac = await quote(cabin_preference="AC")
-            standard_fare = max(Decimal("1000"), Decimal(destination["distance_km"]) * 12) * multiplier
+            standard_fare = max(Decimal("1000"), Decimal(destination["distance_km"]) * 20) * multiplier
             assert non_ac["standard_route"] is True
             assert Decimal(non_ac["quoted_price"]) == standard_fare.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            assert Decimal(ac["quoted_price"]) == Decimal(non_ac["quoted_price"]) + Decimal("250.25")
-            assert Decimal(ac["ac_surcharge"]) == Decimal("250.25")
+            assert Decimal(ac["quoted_price"]) == Decimal(non_ac["quoted_price"])
+            assert Decimal(ac["ac_surcharge"]) == 0
 
-            manual = await quote(destination_id=None, destination="An unlisted address")
+            saved = await client.put(vehicle_path, json={**new_rates, "ac_surcharge_per_km": "10.00"})
+            assert saved.status_code == 200, saved.text
+            assert Decimal(saved.json()["ac_surcharge_per_km"]) == Decimal("10.00")
+            legacy_edit = await client.put(vehicle_path, json=vehicle_data)
+            assert legacy_edit.status_code == 200, legacy_edit.text
+            assert Decimal(legacy_edit.json()["ac_surcharge_per_km"]) == Decimal("10.00")
+            fleet = (await guest.get("/api/v1/public/vehicles")).json()
+            public_vehicle = next(car for car in fleet if car["id"] == vehicle["id"])
+            assert Decimal(public_vehicle["ac_surcharge_per_km"]) == Decimal("10.00")
+
+            assert await quote(cabin_preference="Non-AC") == non_ac
+            ac = await quote(cabin_preference="AC")
+            distance_surcharge = Decimal(destination["distance_km"]) * Decimal("10.00")
+            assert Decimal(ac["quoted_price"]) == Decimal(non_ac["quoted_price"]) + distance_surcharge
+            assert Decimal(ac["ac_surcharge"]) == distance_surcharge
+
+            manual = await quote(destination_id=None, destination="An unlisted address", cabin_preference="AC")
             assert manual["quoted_price"] is None
 
             local_quote = await quote(trip_type="local", cabin_preference="AC")
             local_base = await quote(trip_type="local", cabin_preference="Non-AC")
-            assert Decimal(local_quote["quoted_price"]) == Decimal(local_base["quoted_price"]) + Decimal("250.25")
+            assert Decimal(local_quote["quoted_price"]) == Decimal(local_base["quoted_price"])
+            assert Decimal(local_quote["ac_surcharge"]) == 0
 
             receipt = await guest.post("/api/v1/bookings/request", json={
                 **trip, "cabin_preference": "AC",
@@ -230,6 +248,19 @@ async def test_admin_vehicle_rates_drive_standard_and_ac_quotes(admin):
                 booking = await db.scalar(select(Booking).where(Booking.booking_reference == legacy_receipt.json()["booking_reference"]))
                 assert booking.quoted_price == Decimal(ac["quoted_price"])
                 assert booking.requirements == "Cabin: AC | Meet at the main entrance"
+
+            no_extra = await client.put(vehicle_path, json={**new_rates, "ac_surcharge_per_km": "0"})
+            assert no_extra.status_code == 200, no_extra.text
+            zero_ac = await quote(cabin_preference="AC")
+            assert Decimal(zero_ac["ac_surcharge"]) == 0
+            assert Decimal(zero_ac["quoted_price"]) == Decimal(non_ac["quoted_price"])
+
+            cleared = await client.put(vehicle_path, json={**new_rates, "ac_surcharge_per_km": None})
+            assert cleared.status_code == 200, cleared.text
+            assert cleared.json()["ac_surcharge_per_km"] is None
+            cleared_quote = await quote(cabin_preference="AC")
+            assert Decimal(cleared_quote["ac_surcharge"]) == 0
+            assert Decimal(cleared_quote["quoted_price"]) == Decimal(non_ac["quoted_price"])
 
     finally:
         async with AsyncSessionLocal() as db:

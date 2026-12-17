@@ -57,8 +57,22 @@ def compute_authoritative_quote(
     if pickup_time.hour >= 22 or pickup_time.hour < 6:
         total = total * (Decimal("1") + night_pct / Decimal("100"))
 
-    return (total + get_ac_surcharge(vehicle, cabin_preference)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    ac_surcharge = get_ac_surcharge(vehicle, cabin_preference, trip_type=trip_type, destination=destination)
+    return (total + ac_surcharge).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
-def get_ac_surcharge(vehicle: Vehicle, cabin_preference: str | None) -> Decimal:
-    return vehicle.ac_surcharge if cabin_preference == "AC" and vehicle.ac_surcharge is not None else Decimal("0")
+def get_ac_surcharge(
+    vehicle: Vehicle,
+    cabin_preference: str | None,
+    *,
+    trip_type: str,
+    destination: Destination | None,
+) -> Decimal:
+    if (
+        cabin_preference == "AC"
+        and trip_type == "outstation"
+        and destination is not None
+        and vehicle.ac_surcharge_per_km is not None
+    ):
+        return vehicle.ac_surcharge_per_km * destination.distance_km
+    return Decimal("0")

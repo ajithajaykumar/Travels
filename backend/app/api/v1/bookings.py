@@ -88,10 +88,13 @@ async def preview_quote(
         )
     sys_setting = await db.scalar(select(SiteSetting).where(SiteSetting.key == "system_settings"))
     currency = (sys_setting.value.get("currency") if sys_setting else "INR") or "INR"
+    ac_surcharge = Decimal("0")
+    if quote is not None:
+        ac_surcharge = get_ac_surcharge(vehicle, payload.cabin_preference, trip_type=payload.trip_type, destination=dest)
     return QuotePreviewOut(
         quoted_price=quote,
         currency=currency,
-        ac_surcharge=get_ac_surcharge(vehicle, payload.cabin_preference) if quote is not None else Decimal("0"),
+        ac_surcharge=ac_surcharge,
         standard_route=one_way and dest is not None,
     )
 

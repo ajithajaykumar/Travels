@@ -514,8 +514,8 @@ async def admin_update_vehicle(
         raise HTTPException(status_code=409, detail="A car with this name already exists. Use a different name or edit the existing car.")
     price_changes = {}
     for key, value in payload.model_dump().items():
-        if key == "ac_surcharge":
-            # Older admin clients and availability toggles can omit this field.
+        if key in {"ac_surcharge", "ac_surcharge_per_km"}:
+            # Older admin clients and availability toggles can omit AC rates.
             if key not in payload.model_fields_set:
                 continue
             previous = getattr(v, key)

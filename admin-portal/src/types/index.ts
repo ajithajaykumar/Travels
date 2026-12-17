@@ -25,7 +25,7 @@ export interface Vehicle {
   daily_rate: string;
   airport_flat_rate: string;
   per_km_rate: string;
-  ac_surcharge: string;
+  ac_surcharge_per_km: string | null;
   is_available: boolean;
   featured: boolean;
   image_url: string;
